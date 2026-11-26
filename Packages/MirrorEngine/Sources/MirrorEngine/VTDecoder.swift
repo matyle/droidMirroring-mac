@@ -36,15 +36,14 @@ public final class VTDecoder: @unchecked Sendable {
   /// Feed an Annex-B encoded packet. May contain parameter sets (config packet)
   /// or a coded picture. Decoded frames are delivered via `onFrame`.
   public func feed(packet: Data, pts: CMTime, isConfig: Bool) throws {
-    let nalus = NALU.split(annexB: packet)
     if isConfig {
-      try ingestParameterSets(nalus)
+      ingestParameterSets(NALU.parameterSets(annexB: packet, codec: codec))
       return
     }
     try ensureSession()
     guard let format = formatDescription, let session = session else { return }
-    let avcc = avccPayload(from: nalus)
-    let sampleBuffer = try makeSampleBuffer(avcc: avcc, pts: pts, format: format)
+    guard let block = try NALU.avccBlockBuffer(annexB: packet) else { return }
+    let sampleBuffer = try makeSampleBuffer(block: block, pts: pts, format: format)
     var flagsOut: VTDecodeInfoFlags = []
     let status = VTDecompressionSessionDecodeFrame(
       session,
@@ -67,26 +66,11 @@ public final class VTDecoder: @unchecked Sendable {
 
   // MARK: parameter sets
 
-  private func ingestParameterSets(_ nalus: [Data]) throws {
-    switch codec {
-    case .h265:
-      for nal in nalus {
-        switch NALU.hevcType(of: nal) {
-        case NALU.HEVCType.vpsNut.rawValue: vps = nal
-        case NALU.HEVCType.spsNut.rawValue: sps = nal
-        case NALU.HEVCType.ppsNut.rawValue: pps = nal
-        default: break
-        }
-      }
-    case .h264:
-      for nal in nalus {
-        switch NALU.avcType(of: nal) {
-        case NALU.AVCType.sps.rawValue: sps = nal
-        case NALU.AVCType.pps.rawValue: pps = nal
-        default: break
-        }
-      }
-    }
+  /// Sets missing from `sets` keep their previous value.
+  private func ingestParameterSets(_ sets: NALU.ParameterSets) {
+    vps = sets.vps ?? vps
+    sps = sets.sps ?? sps
+    pps = sets.pps ?? pps
     formatDescription = nil
     invalidateSession()
   }
@@ -213,42 +197,13 @@ public final class VTDecoder: @unchecked Sendable {
 
   // MARK: sample buffer construction
 
-  private func avccPayload(from nalus: [Data]) -> Data {
-    var out = Data()
-    out.reserveCapacity(nalus.reduce(0) { $0 + 4 + $1.count })
-    for nal in nalus {
-      var len = UInt32(nal.count).bigEndian
-      withUnsafeBytes(of: &len) { out.append(contentsOf: $0) }
-      out.append(nal)
-    }
-    return out
-  }
-
-  private func makeSampleBuffer(avcc: Data, pts: CMTime, format: CMVideoFormatDescription) throws -> CMSampleBuffer {
-    var blockBuffer: CMBlockBuffer?
-    let bytes = UnsafeMutableRawPointer.allocate(byteCount: avcc.count, alignment: 1)
-    avcc.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: avcc.count)
-    let status = CMBlockBufferCreateWithMemoryBlock(
-      allocator: kCFAllocatorDefault,
-      memoryBlock: bytes,
-      blockLength: avcc.count,
-      blockAllocator: kCFAllocatorDefault,   // frees `bytes` when block dies
-      customBlockSource: nil,
-      offsetToData: 0,
-      dataLength: avcc.count,
-      flags: 0,
-      blockBufferOut: &blockBuffer
-    )
-    guard status == noErr, let bb = blockBuffer else {
-      bytes.deallocate()
-      throw DroidMirroringError.decoder("CMBlockBufferCreate status=\(status)")
-    }
-    var sampleSize = avcc.count
+  private func makeSampleBuffer(block: CMBlockBuffer, pts: CMTime, format: CMVideoFormatDescription) throws -> CMSampleBuffer {
+    var sampleSize = CMBlockBufferGetDataLength(block)
     var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
     var sampleBuffer: CMSampleBuffer?
     let s2 = CMSampleBufferCreateReady(
       allocator: kCFAllocatorDefault,
-      dataBuffer: bb,
+      dataBuffer: block,
       formatDescription: format,
       sampleCount: 1,
       sampleTimingEntryCount: 1,
