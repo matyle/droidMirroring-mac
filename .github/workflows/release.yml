@@ -32,9 +32,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_16.app
 
       - name: Bootstrap (scrcpy + adb)
-        run: |
-          chmod +x scripts/bootstrap.sh 2>/dev/null || true
-          ./scripts/bootstrap.sh 2>/dev/null || echo "No bootstrap script"
+        run: ./scripts/bootstrap.sh
 
       - name: Build Universal
         run: |

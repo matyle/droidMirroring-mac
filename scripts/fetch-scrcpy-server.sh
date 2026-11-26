@@ -12,7 +12,7 @@ OUT_DIR="${ROOT_DIR}/App/Resources"
 OUT_FILE="${OUT_DIR}/scrcpy-server-v${SCRCPY_VERSION}.jar"
 URL="https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}"
 
-mkdir -p "${OUT_DIR}"
+mkdir -p "${OUT_DIR}/Licenses"
 
 if [[ -f "${OUT_FILE}" && -n "${SCRCPY_SERVER_SHA256}" ]]; then
   echo "==> Verifying existing ${OUT_FILE}"
@@ -29,9 +29,13 @@ curl --fail --location --progress-bar --output "${OUT_FILE}" "${URL}"
 if [[ -n "${SCRCPY_SERVER_SHA256}" ]]; then
   echo "==> Verifying sha256"
   echo "${SCRCPY_SERVER_SHA256}  ${OUT_FILE}" | shasum -a 256 -c -
+elif [[ "${ALLOW_UNPINNED:-0}" == "1" ]]; then
+  echo "==> WARNING: SCRCPY_SERVER_SHA256 is empty; continuing because ALLOW_UNPINNED=1."
+  echo "    Pin it with: shasum -a 256 \"${OUT_FILE}\""
 else
-  echo "==> WARNING: SCRCPY_SERVER_SHA256 is empty in versions.env."
-  echo "    Compute with: shasum -a 256 \"${OUT_FILE}\""
+  echo "==> ERROR: SCRCPY_SERVER_SHA256 is empty in versions.env." >&2
+  echo "    Pin it with: shasum -a 256 \"${OUT_FILE}\" (or set ALLOW_UNPINNED=1 for a local experiment)." >&2
+  exit 1
 fi
 
 # Symlink to a stable name the App target expects.

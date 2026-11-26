@@ -30,9 +30,13 @@ curl --fail --location --progress-bar --output "${ZIP_FILE}" "${ZIP_URL}"
 
 if [[ -n "${PLATFORM_TOOLS_SHA256}" ]]; then
   echo "${PLATFORM_TOOLS_SHA256}  ${ZIP_FILE}" | shasum -a 256 -c -
+elif [[ "${ALLOW_UNPINNED:-0}" == "1" ]]; then
+  echo "==> WARNING: PLATFORM_TOOLS_SHA256 is empty; continuing because ALLOW_UNPINNED=1."
+  echo "    Pin it with: shasum -a 256 \"${ZIP_FILE}\""
 else
-  echo "==> WARNING: PLATFORM_TOOLS_SHA256 is empty in versions.env."
-  echo "    Compute with: shasum -a 256 \"${ZIP_FILE}\""
+  echo "==> ERROR: PLATFORM_TOOLS_SHA256 is empty in versions.env." >&2
+  echo "    Pin it with: shasum -a 256 \"${ZIP_FILE}\" (or set ALLOW_UNPINNED=1 for a local experiment)." >&2
+  exit 1
 fi
 
 unzip -q "${ZIP_FILE}" -d "${TMP_DIR}"
