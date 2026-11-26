@@ -21,7 +21,11 @@ public final class MirrorSession: @unchecked Sendable {
 
   public typealias FrameSink = @Sendable (CVPixelBuffer, CMTime) -> Void
 
-  public private(set) var state: State = .idle
+  /// Readable from any thread; the receive task writes it concurrently with the caller.
+  public private(set) var state: State {
+    get { lock.withLock { _state } }
+    set { lock.withLock { _state = newValue } }
+  }
   public private(set) var deviceName: String = ""
   public private(set) var dimensions: (width: UInt32, height: UInt32) = (0, 0)
   public private(set) var control: ControlSocketWriter?
@@ -31,12 +35,12 @@ public final class MirrorSession: @unchecked Sendable {
   /// Pause audio playback on the Mac side.  scrcpy still streams audio packets;
   /// they are silently dropped until `resumeAudio()` is called.
   public func pauseAudio() {
-    audioRenderer?.pause()
+    lock.withLock { audioRenderer?.pause() }
   }
 
   /// Resume audio playback on the Mac side after `pauseAudio()`.
   public func resumeAudio() {
-    audioRenderer?.resume()
+    lock.withLock { audioRenderer?.resume() }
   }
 
   private let frameSink: FrameSink
@@ -45,8 +49,13 @@ public final class MirrorSession: @unchecked Sendable {
   private var decoder: VTDecoder?
   private var receiveTask: Task<Void, Never>?
   private var audioStream: AudioStream?
-  private var audioRenderer: AudioRenderer?
   private var audioTask: Task<Void, Never>?
+
+  /// Guards `_state` and `audioRenderer`. Calls into the renderer are made while holding it,
+  /// so the audio task installing a renderer, pause/resume, and `stop()` are serialised.
+  private let lock = NSLock()
+  private var _state: State = .idle
+  private var audioRenderer: AudioRenderer?
 
   public init(frameSink: @escaping FrameSink) {
     self.frameSink = frameSink
@@ -91,17 +100,27 @@ public final class MirrorSession: @unchecked Sendable {
     }
   }
 
+  /// Tears the session down. Returns only after the receive and audio loops have exited,
+  /// so the decoder and audio renderer are never released while a loop is still feeding them.
   public func stop() async {
     state = .stopping
+    let receiveTask = self.receiveTask
+    let audioTask = self.audioTask
+    self.receiveTask = nil
+    self.audioTask = nil
     receiveTask?.cancel()
-    receiveTask = nil
     audioTask?.cancel()
-    audioTask = nil
+    // Cancelling an NWConnection completes its pending receive, which unblocks both loops.
     await stream?.close()
     await audioStream?.close()
+    await receiveTask?.value
+    await audioTask?.value
+    stream = nil
     audioStream = nil
-    audioRenderer?.stop()
-    audioRenderer = nil
+    lock.withLock {
+      audioRenderer?.stop()
+      audioRenderer = nil
+    }
     audioEnabled = false
     await control?.close()
     await deviceMessageReader?.close()
@@ -129,8 +148,13 @@ public final class MirrorSession: @unchecked Sendable {
       log.error("AudioRenderer init failed: \(error)")
       return
     }
-    self.audioRenderer = renderer
-    renderer.start()
+    let installed = lock.withLock {
+      guard _state != .stopping, _state != .stopped else { return false }
+      audioRenderer = renderer
+      renderer.start()
+      return true
+    }
+    guard installed else { return }
     while !Task.isCancelled {
       do {
         let frame = try await stream.nextFrame()
@@ -154,7 +178,10 @@ public final class MirrorSession: @unchecked Sendable {
       } catch is CancellationError {
         return
       } catch {
-        state = .failed("\(error)")
+        // Errors caused by stop() closing the socket are not failures.
+        lock.withLock {
+          if _state == .streaming { _state = .failed("\(error)") }
+        }
         return
       }
     }
