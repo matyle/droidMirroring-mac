@@ -129,3 +129,9 @@
 "Pin Window" = "Pin Window";
 "Unpin Window" = "Unpin Window";
 "Exit Desktop Mode" = "Exit Desktop Mode";
+"Desktop mode" = "Desktop mode";
+"Mouse input" = "Mouse input";
+"Touch" = "Touch";
+"Mouse (UHID, experimental)" = "Mouse (UHID, experimental)";
+"Mouse captured · press left ⌘ or ⌥ to release" = "Mouse captured · press left ⌘ or ⌥ to release";
+"Click inside to control with the mouse" = "Click inside to control with the mouse";

@@ -9,6 +9,15 @@ final class MirrorEventView: NSView, NSTextInputClient {
   /// Extrapolate a burst of moves past the release point so Android reads a fling.
   /// Right for phone scrolling, wrong for dragging freeform windows.
   var flingExtrapolation = true
+  /// When set, mouse input drives this relative HID mouse instead of touch injection. The Mac
+  /// pointer must be captured first (click in the view); left ⌘ or left ⌥ pressed alone releases it.
+  var uhidMouse: UHIDMouseManager? { didSet { if uhidMouse == nil { setMouseCaptured(false) } } }
+  var onMouseCaptureChanged: ((Bool) -> Void)?
+  private(set) var isMouseCaptured = false
+  /// Capture key held down with nothing else pressed since; its release toggles capture.
+  private var pendingCaptureKey: UInt16?
+  /// A press arrived while not captured; its release captures the pointer.
+  private var captureOnRelease = false
 
   private var markedText: NSMutableAttributedString?
   private var isComposingIME = false
@@ -41,9 +50,10 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.makeFirstResponder(self) }
 
   private var dragStartDevice: (Int32, Int32)?; private var dragMoved = false; private var dragStartTimestamp: TimeInterval = 0
-  override func mouseDown(with e: NSEvent) { currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
-  override func mouseDragged(with e: NSEvent) { dragMoved = true; sendTouch(.move, event: e) }
+  override func mouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
+  override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; dragMoved = true; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
+    if routeToUHID(buttonUp: e) { return }
     if flingExtrapolation, dragMoved, let start = dragStartDevice, let cur = devicePoint(for: e) {
       let dy = (cur.1 - start.1) * 3; let dx = (cur.0 - start.0) * 3
       let moved = abs(cur.1 - start.1) + abs(cur.0 - start.0)
@@ -57,9 +67,97 @@ final class MirrorEventView: NSView, NSTextInputClient {
     }
     sendTouch(.up, event: e); currentButtons.remove(.primary); dragStartDevice = nil; dragMoved = false
   }
-  override func mouseMoved(with e: NSEvent) { sendTouch(.hoverMove, event: e) }
-  override func rightMouseDown(with e: NSEvent) { controlSink?(.backOrScreenOn(action: .down)) }
-  override func rightMouseUp(with e: NSEvent) { controlSink?(.backOrScreenOn(action: .up)) }
+  override func mouseMoved(with e: NSEvent) { if routeToUHID(motion: e) { return }; sendTouch(.hoverMove, event: e) }
+  override func rightMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; controlSink?(.backOrScreenOn(action: .down)) }
+  override func rightMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; controlSink?(.backOrScreenOn(action: .up)) }
+  override func rightMouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; super.rightMouseDragged(with: e) }
+  override func otherMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; super.otherMouseDown(with: e) }
+  override func otherMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; super.otherMouseUp(with: e) }
+  override func otherMouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; super.otherMouseDragged(with: e) }
+
+  // MARK: UHID mouse + pointer capture (modeled on upstream scrcpy mouse_capture.c)
+
+  /// Releases the captured pointer, e.g. when the window stops being key.
+  func releaseMouseCapture() { setMouseCaptured(false) }
+
+  /// Returns true when the event belongs to the UHID path (forwarded or consumed).
+  /// While not captured, a press is swallowed and its release captures the pointer.
+  private func routeToUHID(buttonDown e: NSEvent) -> Bool {
+    guard let mouse = uhidMouse else { return false }
+    pendingCaptureKey = nil
+    if !isMouseCaptured { captureOnRelease = true; return true }
+    if let b = UHIDMouseManager.button(forButtonNumber: e.buttonNumber) { mouse.press(b) }
+    return true
+  }
+
+  private func routeToUHID(buttonUp e: NSEvent) -> Bool {
+    guard let mouse = uhidMouse else { return false }
+    if !isMouseCaptured {
+      if captureOnRelease { setMouseCaptured(true) }
+      return true
+    }
+    if let b = UHIDMouseManager.button(forButtonNumber: e.buttonNumber) { mouse.release(b) }
+    return true
+  }
+
+  private func routeToUHID(motion e: NSEvent) -> Bool {
+    guard let mouse = uhidMouse else { return false }
+    if isMouseCaptured { mouse.move(dx: e.deltaX, dy: e.deltaY) }
+    return true
+  }
+
+  private func routeToUHID(scroll e: NSEvent) -> Bool {
+    guard let mouse = uhidMouse else { return false }
+    if isMouseCaptured { mouse.scroll(with: e) }
+    return true
+  }
+
+  /// Left ⌘ / left ⌥, as upstream's default shortcut mods (left Alt, left Super).
+  /// Returns true when the event was a capture key and must not reach the device.
+  private func handleCaptureKey(_ e: NSEvent) -> Bool {
+    guard uhidMouse != nil, isMouseCaptured else { return false }
+    let deviceMask: UInt
+    switch Int(e.keyCode) {
+    case kVK_Command: deviceMask = 0x08  // NX_DEVICELCMDKEYMASK
+    case kVK_Option: deviceMask = 0x20   // NX_DEVICELALTKEYMASK
+    default: pendingCaptureKey = nil; return false
+    }
+    let isDown = e.modifierFlags.rawValue & deviceMask != 0
+    if isDown {
+      pendingCaptureKey = pendingCaptureKey == nil ? e.keyCode : nil
+    } else {
+      let pending = pendingCaptureKey
+      pendingCaptureKey = nil
+      if pending == e.keyCode { setMouseCaptured(false) }
+    }
+    return true
+  }
+
+  private func setMouseCaptured(_ on: Bool) {
+    pendingCaptureKey = nil
+    captureOnRelease = false
+    guard on != isMouseCaptured else { return }
+    isMouseCaptured = on
+    if on {
+      NSCursor.hide()
+      CGAssociateMouseAndMouseCursorPosition(0)
+    } else {
+      uhidMouse?.releaseAllButtons()
+      CGAssociateMouseAndMouseCursorPosition(1)
+      NSCursor.unhide()
+    }
+    onMouseCaptureChanged?(on)
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil { setMouseCaptured(false) }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func performKeyEquivalent(with e: NSEvent) -> Bool {
+    pendingCaptureKey = nil
+    return super.performKeyEquivalent(with: e)
+  }
 
   private var scrollOrigin: (Int32, Int32)?
   private var hScrollPrimed = false
@@ -75,6 +173,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
   private var hScrollEndWorkItem: DispatchWorkItem?
   private var hScrollReleaseWorkItems: [DispatchWorkItem] = []
   override func scrollWheel(with event: NSEvent) {
+    if routeToUHID(scroll: event) { return }
     guard let (x, y) = devicePoint(for: event) else { return }
     let hasH = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
     if hasH {
@@ -238,6 +337,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
     return n.contains("pinyin") || n.contains("wubi") || n.contains("cangjie") || n.contains("bopomofo") || n.contains("japanese") || n.contains("korean") || n.contains("简体") || n.contains("繁体") || n.contains("拼音") || n.contains("五笔") || n.contains("仓颉") || n.contains("注音") || n.contains("微信") || n.contains("搜狗") || n.contains("百度")
   }
   override func keyDown(with e: NSEvent) {
+    pendingCaptureKey = nil
     if uhidKeyboard?.handleKeyDown(with: e) == true { return }
     if let kc = MirrorKeyMap.androidKeycode(for: e) {
       if let m = markedText, m.length > 0 { let t = m.string; markedText = nil; isComposingIME = false; if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
@@ -247,7 +347,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
     if !isComposingIME, !hm, let ch = e.characters, !ch.isEmpty, !ch.allSatisfy({ $0.isASCII }) { controlSink?(.setClipboard(text: ch, paste: true)) }
   }
   override func keyUp(with e: NSEvent) { if uhidKeyboard?.handleKeyUp(with: e) == true { return }; if let kc = MirrorKeyMap.androidKeycode(for: e) { controlSink?(.keycode(kc, action: .up, metaState: MirrorKeyMap.metaState(for: e))) } }
-  override func flagsChanged(with e: NSEvent) { uhidKeyboard?.handleFlagsChanged(with: e) }
+  override func flagsChanged(with e: NSEvent) { if handleCaptureKey(e) { return }; uhidKeyboard?.handleFlagsChanged(with: e) }
   override func doCommand(by sel: Selector) {
     func commit() { guard let m = markedText, m.length > 0 else { return }; let t = m.string; markedText = nil; isComposingIME = false; if t.allSatisfy({ $0.isASCII }) { if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
     if sel == #selector(insertTab(_:)) { commit(); if let u = uhidKeyboard { u.sendKey(0x2B) } else { controlSink?(.setClipboard(text: "\t", paste: true)) } }
