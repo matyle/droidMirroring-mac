@@ -23,6 +23,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   private var isPinned = false
   private var isRecording = false
   private let statusModel = FusionStatusModel()
+  /// Runs once from `windowWillClose`, for both user and programmatic closes.
+  var onClose: (() -> Void)?
 
   init(appLabel: String) throws {
     let renderer = try MetalFrameRenderer()
@@ -75,6 +77,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   required init?(coder: NSCoder) { fatalError() }
 
   func windowWillClose(_ notification: Notification) {
+    onClose?()
+    onClose = nil
     let recorder = self.recorder
     let session = self.fusion?.mirrorSession
     Task {
