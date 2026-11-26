@@ -74,6 +74,15 @@ public actor AudioStream {
   public func readCodecHeader() async throws -> AudioCodec {
     let header = try await readExact(4)
     let fourCC = header.withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
+    // 0: the device could not capture audio and keeps mirroring video only.
+    // 1: audio configuration error; the server is about to exit.
+    // https://github.com/Genymobile/scrcpy/blob/v3.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+    if fourCC == 0 {
+      throw DroidMirroringError.audioUnavailable("scrcpy-server disabled audio: the device could not capture it")
+    }
+    if fourCC == 1 {
+      throw DroidMirroringError.audioUnavailable("scrcpy-server reported an audio configuration error")
+    }
     guard let codec = AudioCodec.parse(fourCC: fourCC) else {
       throw DroidMirroringError.scrcpyProtocol("unknown audio codec fourCC=0x\(String(fourCC, radix: 16))")
     }
