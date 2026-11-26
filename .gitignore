@@ -45,3 +45,8 @@ DroidMirroring.xcodeproj/
 AGENTS.md
 App/AGENTS.md
 Packages/AGENTS.md
+
+# Website (Astro)
+website/node_modules/
+website/dist/
+website/.astro/
