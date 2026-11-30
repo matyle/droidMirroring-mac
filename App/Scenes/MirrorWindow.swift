@@ -646,7 +646,8 @@ final class MirrorWindowController: NSWindowController {
       onPin:        { [weak self] in dismiss(); self?.togglePin() },
       onCycleAudio: { [weak self] in dismiss(); self?.cycleAudioOutput() },
       onStayOn:     { [weak self] in dismiss(); self?.toggleStayOn() },
-      onFpsChange:  { [weak self] fps in dismiss(); self?.changeFps(fps) }
+      onFpsChange:  { [weak self] fps in dismiss(); self?.changeFps(fps) },
+      onSettings:   { dismiss() }
     )
     let hosting = NSHostingController(rootView: panel)
     popover.contentViewController = hosting
@@ -859,6 +860,10 @@ struct MoreActionsPanel: View {
   let onCycleAudio: () -> Void
   let onStayOn: () -> Void
   let onFpsChange: (Int) -> Void
+  /// Closes the panel; the Settings window itself opens through SwiftUI's action.
+  let onSettings: () -> Void
+
+  @Environment(\.openSettings) private var openSettings
 
   var audioLabel: String {
     switch state.audioOutput {
@@ -918,6 +923,11 @@ struct MoreActionsPanel: View {
       }
 
       Tile(symbol: "power", label: String(localized: "Power"), action: onWake)
+      Tile(symbol: "gearshape", label: String(localized: "Settings")) {
+        onSettings()
+        NSApp.activate()
+        openSettings()
+      }
     }
     .padding(12)
     .frame(width: 340)

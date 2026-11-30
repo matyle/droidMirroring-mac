@@ -77,7 +77,6 @@ struct DroidMirroringApp: App {
     Settings {
       SettingsView()
         .environmentObject(appDelegate.monitor)
-        .frame(width: 520, height: 420)
     }
 
     // Pairing UI lives in a Window so it can be summoned by id from the
