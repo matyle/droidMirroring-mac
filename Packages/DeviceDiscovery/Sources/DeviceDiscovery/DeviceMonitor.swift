@@ -15,6 +15,7 @@ public final class DeviceMonitor: ObservableObject {
   /// re-querying every time host:track-devices pings us; props are static for
   /// the device's session.
   private var propsCache: [String: (sdk: Int, manufacturer: String)] = [:]
+  private var lastServerStart = Date.distantPast
 
   public init(adb: ADBClient = ADBClient(), adbBinary: URL? = nil) {
     self.adb = adb
@@ -52,6 +53,28 @@ public final class DeviceMonitor: ObservableObject {
     }
   }
 
+  /// Runs `adb start-server` off the main thread, at most every 5 s. A no-op when
+  /// the server is already up.
+  private func restartServer() async {
+    guard let binary = adbBinary, Date().timeIntervalSince(lastServerStart) > 5 else { return }
+    lastServerStart = Date()
+    let failure = await Task.detached { () -> String? in
+      let process = Process()
+      process.executableURL = binary
+      process.arguments = ["start-server"]
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      do {
+        try process.run()
+        process.waitUntilExit()
+        return nil
+      } catch {
+        return "adb start-server: \(error)"
+      }
+    }.value
+    if let failure { lastError = failure }
+  }
+
   /// `host:track-devices` keeps the connection open and pushes a fresh device list
   /// every time the daemon's view changes (USB plug, Wi-Fi pair, auth change).
   private func trackLoop() async {
@@ -60,6 +83,9 @@ public final class DeviceMonitor: ObservableObject {
         try await trackOnce()
       } catch {
         await MainActor.run { self.lastError = "\(error)" }
+        // The adb server doesn't come back by itself after it exits or crashes
+        // (it can crash when a USB phone drops), so start it again.
+        await restartServer()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
       }
     }

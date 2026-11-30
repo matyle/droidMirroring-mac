@@ -177,6 +177,8 @@
 "Rename" = "重命名";
 
 /* WaitingPlaceholderView */
+"Unlock Your Phone" = "请解锁手机";
+"It blocks USB while locked.\nMirroring resumes once it's unlocked." = "手机锁定时会阻止 USB 连接。\n解锁后会自动恢复投屏。";
 "No Device Connected" = "未连接设备";
 "Plug in via USB, or pair a wireless\ndevice to start mirroring." = "通过 USB 连接，或无线配对\n设备以开始投屏。";
 

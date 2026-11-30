@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ADBKit
+import DeviceDiscovery
 import ScrcpyClient
 import MirrorEngine
 import FusionEngine
@@ -58,6 +59,19 @@ final class SessionCoordinator: ObservableObject {
   private var pollTasks: [String: Task<Void, Never>] = [:]
   private var autoMirroredSerials: Set<String> = []
   private var waitingController: WaitingMirrorWindowController?
+  /// Phones that cut USB data while locked (Samsung's `block_usb_lock`), noted at session start.
+  private var blocksUsbWhenLocked: Set<String> = []
+  /// A mirrored phone that vanished from adb while still plugged in.
+  private var lostPhone: LostPhone?
+  private var lostPhoneWatch: Timer?
+
+  private struct LostPhone {
+    let serial: String
+    /// The waiting window asks to unlock the phone instead of saying nothing is connected.
+    let blocksUsbWhenLocked: Bool
+    var nextAdbRestart: Date
+    var restartBackoff: TimeInterval
+  }
 
   private var trustedKey = "mirror.trustedDeviceSerials"
   private var trusted: Set<String> {
@@ -75,12 +89,21 @@ final class SessionCoordinator: ObservableObject {
   func autoMirrorIfNeeded(devices: [Device]) {
     let online = devices.filter { $0.state == .online }
     let onlineSerials = Set(online.map(\.id))
+    if let lost = lostPhone, onlineSerials.contains(lost.serial) {
+      lostPhone = nil
+    }
 
     // Reap zombies — when USB is unplugged the device drops out of the publish
     // list, but our Mirror controller still holds a frozen frame. Close it so
     // the Waiting placeholder can take over.
     for serial in Array(mirrorWindows.keys) where !onlineSerials.contains(serial) {
       log.notice("device \(serial) gone — closing Mirror")
+      if USBPresence.isAttached(serial: serial) {
+        let blocks = blocksUsbWhenLocked.contains(serial)
+        log.notice("device \(serial) still on USB (block_usb_lock=\(blocks)) — will restart adb to find it again")
+        lostPhone = LostPhone(serial: serial, blocksUsbWhenLocked: blocks,
+                              nextAdbRestart: Date().addingTimeInterval(3), restartBackoff: 5)
+      }
       mirrorWindows[serial]?.close()
       mirrorWindows.removeValue(forKey: serial)
       pollTasks[serial]?.cancel()
@@ -113,6 +136,7 @@ final class SessionCoordinator: ObservableObject {
   func syncWaitingWindow(hasOnlineDevice: Bool) {
     let had = waitingController != nil
     log.notice("syncWaiting hasOnlineDevice=\(hasOnlineDevice) hadWaiting=\(had) mirrorCount=\(self.mirrorWindows.count)")
+    watchLostPhone()
     if hasOnlineDevice || !mirrorWindows.isEmpty {
       // CRITICAL: if any Mirror is up, the Waiting placeholder is by
       // definition stale — close it. Without this, a Combine publish that
@@ -131,6 +155,61 @@ final class SessionCoordinator: ObservableObject {
       } else {
         waitingController?.window?.makeKeyAndOrderFront(nil)
       }
+      waitingController?.state.phoneLocked = lostPhone?.blocksUsbWhenLocked == true
+    }
+  }
+
+  /// Once adb drops a USB phone it doesn't look for it again, even after the phone is
+  /// unlocked, until the adb server restarts. While a lost phone stays plugged in, restart
+  /// the server with a growing interval (3 s, then 5 s doubling up to 60 s); stop when the
+  /// phone comes back or is unplugged.
+  private func watchLostPhone() {
+    lostPhoneWatch?.invalidate()
+    lostPhoneWatch = nil
+    guard lostPhone != nil else { return }
+    lostPhoneWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.checkLostPhone() }
+    }
+  }
+
+  private func checkLostPhone() {
+    guard var lost = lostPhone else { return }
+    guard USBPresence.isAttached(serial: lost.serial) else {
+      lostPhone = nil
+      waitingController?.state.phoneLocked = false
+      watchLostPhone()
+      return
+    }
+    // Restarting the server cuts every adb connection, so never while another phone mirrors.
+    guard Date() >= lost.nextAdbRestart, mirrorWindows.isEmpty, fusionWindows.isEmpty else { return }
+    log.notice("restarting adb to find \(lost.serial) again")
+    lost.nextAdbRestart = Date().addingTimeInterval(lost.restartBackoff)
+    lost.restartBackoff = min(60, lost.restartBackoff * 2)
+    lostPhone = lost
+    killAdbServer()
+  }
+
+  /// DeviceMonitor starts the server again as soon as its device tracking fails.
+  private func killAdbServer() {
+    guard let binary = try? ResourceLocator.scrcpyResources().adbBinary else { return }
+    Task.detached {
+      let process = Process()
+      process.executableURL = binary
+      process.arguments = ["kill-server"]
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try? process.run()
+      process.waitUntilExit()
+    }
+  }
+
+  /// Records whether the phone cuts USB data while locked (Samsung's `block_usb_lock`).
+  private func noteUsbLockSetting(serial: String) async {
+    let value = try? await adb.shell("settings get secure block_usb_lock", serial: serial)
+    if value?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
+      blocksUsbWhenLocked.insert(serial)
+    } else {
+      blocksUsbWhenLocked.remove(serial)
     }
   }
 
@@ -449,6 +528,7 @@ final class SessionCoordinator: ObservableObject {
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
     let keepAwake = defaults.object(forKey: "mirror.keepAwake") as? Bool ?? true
     let holdScreenOffTimeout = keepAwake ? await prepareKeepAwake(serial: device.id) : false
+    await noteUsbLockSetting(serial: device.id)
 
     let options = ScrcpyOptions(
       videoBitRate: bitrateMbps * 1_000_000,

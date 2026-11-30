@@ -135,6 +135,8 @@
 "Device" = "Device";
 
 /* WaitingPlaceholderView */
+"Unlock Your Phone" = "Unlock Your Phone";
+"It blocks USB while locked.\nMirroring resumes once it's unlocked." = "It blocks USB while locked.\nMirroring resumes once it's unlocked.";
 "No Device Connected" = "No Device Connected";
 
 /* DroidMirroringApp — commands */
