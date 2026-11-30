@@ -112,4 +112,22 @@ final class DisplayInfoTests: XCTestCase {
     XCTAssertFalse(DisplayInfo.State.off.isActive)
     XCTAssertFalse(DisplayInfo.State.unknown.isActive)
   }
+
+  func test_enabledScreenIds_dropsVirtualDisplays() {
+    // Z Fold, folded, mirroring + Desktop mode: the inner panel (1) is disabled so it
+    // isn't listed; 38 is scrcpy's capture display, 40 the Desktop-mode display.
+    let listing = """
+    Displays:
+    Display id 0: DisplayInfo{"Built-in Screen", displayId 0, displayGroupId 0, real 1080 x 2520, type INTERNAL, address {port=129}, state OFF}
+    Display id 38: DisplayInfo{"scrcpy", displayId 38, displayGroupId 0, real 1080 x 2520, type VIRTUAL, state ON, owner com.android.shell (uid 2000)}
+    Display id 40: DisplayInfo{"scrcpy", displayId 40, displayGroupId 2, real 2560 x 1440, type VIRTUAL, state ON}
+    Display id 2: DisplayInfo{"HDMI Screen", displayId 2, displayGroupId 0, real 3840 x 2160, type EXTERNAL, state ON}
+    """
+    XCTAssertEqual(DisplayInfoParser.enabledScreenIds(listing), [0, 2])
+  }
+
+  func test_enabledScreenIds_nilWhenUnsupported() {
+    XCTAssertNil(DisplayInfoParser.enabledScreenIds("Unknown command: get-displays\n"))
+    XCTAssertNil(DisplayInfoParser.enabledScreenIds(""))
+  }
 }

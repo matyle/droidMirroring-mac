@@ -50,17 +50,23 @@ public struct DisplayInfo: Sendable, Equatable {
 }
 
 public extension ADBClient {
-  /// Enumerate physical/built-in displays on the device. Skips virtual displays
-  /// (scrcpy's own VirtualDisplay shows up here too — we filter them out).
+  /// Enumerate the enabled built-in / external screens on the device. Virtual displays
+  /// (scrcpy's capture display, Desktop mode's freeform display) and a foldable's
+  /// switched-off panel are left out.
   ///
   /// Uses `dumpsys window` rather than `dumpsys display` because:
-  ///   1. ~5 KB vs ~400 KB — far less prone to shell-stream truncation.
+  ///   1. A fraction of the size — far less prone to shell-stream truncation.
   ///   2. Each line atomically carries id + current size + current rotation:
   ///        `  Display{#0 state=ON size=2520x1080 ROTATION_90}:`
   ///      which sidesteps the device-vs-logical bridging mess in dumpsys display.
+  /// `dumpsys window` also lists virtual and stale displays, so it is filtered by
+  /// `cmd display get-displays` where the device supports it.
   func physicalDisplays(serial: String) async throws -> [DisplayInfo] {
     let raw = try await shell("dumpsys window", serial: serial)
-    return DisplayInfoParser.parseWindowDump(raw)
+    let displays = DisplayInfoParser.parseWindowDump(raw)
+    let listing = try await shell("cmd display get-displays", serial: serial)
+    guard let screenIds = DisplayInfoParser.enabledScreenIds(listing) else { return displays }
+    return displays.filter { screenIds.contains($0.id) }
   }
 
   /// Pick the best display to mirror.
@@ -117,8 +123,8 @@ enum DisplayInfoParser {
 
   /// Compact parser for `dumpsys window`. Looks for lines of the form:
   ///   `  Display{#<id> state=<STATE> size=<W>x<H> ROTATION_<N>}:`
-  /// Filters out virtual scrcpy displays (high ids — usually >= 50 — and they
-  /// always have state=DOZE since adb-spawned virtual displays don't fully wake).
+  /// Drops ids >= 50 as likely virtual, a rough guess (a Z Fold numbers its virtual
+  /// displays from the teens); `enabledScreenIds` is the real filter.
   /// The size already accounts for current rotation, but we keep `rotation`
   /// separately so we can detect rotation events even at constant aspect.
   static func parseWindowDump(_ dump: String) -> [DisplayInfo] {
@@ -153,6 +159,24 @@ enum DisplayInfoParser {
       seenIds.insert(id)
     }
     return results.sorted { $0.id < $1.id }
+  }
+
+  /// Ids of the enabled built-in and external screens in `cmd display get-displays`
+  /// output, one `Display id N: DisplayInfo{..., type INTERNAL, ...}` line per enabled
+  /// display. `nil` when there are no such lines (command unsupported on this Android).
+  static func enabledScreenIds(_ listing: String) -> Set<Int>? {
+    let pattern = #"^Display id (\d+):.*?, type ([A-Z_]+),"#
+    guard let re = try? NSRegularExpression(pattern: pattern, options: .anchorsMatchLines) else { return nil }
+    let ns = listing as NSString
+    var listedAny = false
+    var ids = Set<Int>()
+    for m in re.matches(in: listing, range: NSRange(location: 0, length: ns.length)) {
+      guard let id = Int(ns.substring(with: m.range(at: 1))) else { continue }
+      listedAny = true
+      let type = ns.substring(with: m.range(at: 2))
+      if type == "INTERNAL" || type == "EXTERNAL" { ids.insert(id) }
+    }
+    return listedAny ? ids : nil
   }
 
   /// Pass 1: collect (uniqueId → state) from every `DisplayDeviceInfo{...}` line.
