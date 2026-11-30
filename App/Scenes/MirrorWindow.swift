@@ -1064,11 +1064,44 @@ final class MirrorOverlayBar: NSView {
 
 // MARK: PhoneBezelView — black rounded shell hosting the Metal mirror view
 
+/// The phone bezel color chosen in Settings → Mirror.
+enum BezelColor {
+  /// UserDefaults key; the value is `#RRGGBB` in sRGB, empty or missing = default black.
+  static let defaultsKey = "mirror.bezelColor"
+
+  static var current: NSColor {
+    color(hex: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .black
+  }
+
+  /// `nil` for anything that isn't `#RRGGBB`.
+  static func color(hex: String) -> NSColor? {
+    guard hex.count == 7, hex.hasPrefix("#"), let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255,
+                   green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                   blue: CGFloat(rgb & 0xFF) / 255,
+                   alpha: 1)
+  }
+
+  /// `nil` when the color can't be expressed in sRGB (e.g. a pattern color).
+  static func hex(_ color: NSColor) -> String? {
+    guard let c = color.usingColorSpace(.sRGB) else { return nil }
+    func byte(_ v: CGFloat) -> Int { Int((max(0, min(1, v)) * 255).rounded()) }
+    return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+  }
+}
+
 final class PhoneBezelView: NSView {
+  private var defaultsObserver: NSObjectProtocol?
+
   init(content: NSView, inset: CGFloat, cornerRadius: CGFloat) {
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.cgColor
+    layer?.backgroundColor = BezelColor.current.cgColor
+    defaultsObserver = NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.layer?.backgroundColor = BezelColor.current.cgColor
+    }
     layer?.cornerRadius = cornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
@@ -1084,4 +1117,8 @@ final class PhoneBezelView: NSView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  deinit {
+    if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+  }
 }
