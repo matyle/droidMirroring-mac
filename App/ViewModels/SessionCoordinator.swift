@@ -427,6 +427,8 @@ final class SessionCoordinator: ObservableObject {
     let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? 4
     let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
+    let keepAwake = defaults.object(forKey: "mirror.keepAwake") as? Bool ?? true
+    let holdScreenOffTimeout = keepAwake ? await prepareKeepAwake(serial: device.id) : false
 
     let options = ScrcpyOptions(
       videoBitRate: bitrateMbps * 1_000_000,
@@ -435,10 +437,62 @@ final class SessionCoordinator: ObservableObject {
       audioCodec: "opus",
       audioEnabled: audioEnabled && audioOutput == "mac",
       controlEnabled: true,
-      displayId: displayId
+      displayId: displayId,
+      screenOffTimeoutMs: holdScreenOffTimeout ? Self.keepAwakeScreenOffTimeoutMs : nil
     )
     try await controller.session.start(launcher: launcher, options: options)
     await controller.bindControl()
+  }
+
+  // MARK: keep awake
+
+  /// `screen_off_timeout` (ms) held on the phone while mirroring: 24 days. No settings
+  /// screen offers this value, so finding it on a phone at launch means an earlier
+  /// session's restore never ran (e.g. the phone rebooted mid-mirror).
+  static let keepAwakeScreenOffTimeoutMs = 2_073_600_000
+  /// Kept on the phone itself so any later launch can undo a leftover, even after a
+  /// wireless serial (ip:port) changes.
+  private static let savedScreenOffTimeoutPath = "/data/local/tmp/droidmirroring-screen-off-timeout"
+
+  /// Saves the phone's own screen-off timeout, or first restores the saved one if an
+  /// earlier session left `keepAwakeScreenOffTimeoutMs` behind. Returns `false` when
+  /// there is no real value for scrcpy-server to restore at the end, in which case
+  /// the setting must be left alone.
+  private func prepareKeepAwake(serial: String) async -> Bool {
+    func readInt(_ command: String) async throws -> Int? {
+      Int(try await adb.shell(command, serial: serial).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let path = Self.savedScreenOffTimeoutPath
+    let readTimeout = "settings get system screen_off_timeout"
+    do {
+      var reading = try await readInt(readTimeout)
+      // On a relaunch the previous session's cleanup restores the phone's value a moment
+      // after the stop; wait for it so its late write can't overwrite the new session's.
+      var polls = 0
+      while reading == Self.keepAwakeScreenOffTimeoutMs, polls < 10 {
+        try await Task.sleep(nanoseconds: 200_000_000)
+        reading = try await readInt(readTimeout)
+        polls += 1
+      }
+      guard let current = reading else {
+        log.error("keep-awake off for \(serial): screen_off_timeout is not a number")
+        return false
+      }
+      if current != Self.keepAwakeScreenOffTimeoutMs {
+        _ = try await adb.shell("echo \(current) > \(path)", serial: serial)
+        return true
+      }
+      guard let saved = try await readInt("cat \(path)") else {
+        log.error("keep-awake off for \(serial): leftover screen_off_timeout and no saved value to restore")
+        return false
+      }
+      _ = try await adb.shell("settings put system screen_off_timeout \(saved)", serial: serial)
+      log.notice("restored leftover screen_off_timeout on \(serial) to \(saved) ms")
+      return true
+    } catch {
+      log.error("keep-awake off for \(serial): \(error)")
+      return false
+    }
   }
 
   /// Tear down and re-launch the scrcpy session for `serial` without closing
