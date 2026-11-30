@@ -262,7 +262,24 @@ final class SessionCoordinator: ObservableObject {
   /// Open a single Android desktop on a virtual display, no specific app forced.
   /// Used by the "Desktop Mode" button — the device shows whatever its launcher
   /// (Samsung DeX / Pixel / AOSP) puts on a secondary display.
-  func openDesktop(for device: Device, size: CGSize = CGSize(width: 2560, height: 1440), dpi: Int = 160) async {
+  /// Desktop mode is mostly UI text, which smears at the phone mirror's bitrate.
+  static let desktopVideoBitRate = 16_000_000
+
+  /// Desktop display for a window on `screen`: 16:9, about 85% of the screen's width,
+  /// in the screen's real pixels so the window can show it pixel for pixel, at a
+  /// density that draws Android's UI at 3/4 of macOS size (1 dp = 0.75 pt).
+  private static func desktopDisplay(on screen: NSScreen?) -> (size: CGSize, dpi: Int) {
+    let scale = screen?.backingScaleFactor ?? 2
+    let visible = screen?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+    // 120pt of height is left for the window's title bar, toolbar and status footer.
+    let widthPoints = min(visible.width * 0.85, (visible.height - 120) * 16 / 9)
+    // Multiples of 16 keep hardware encoders happy.
+    let width = Int(widthPoints * scale) / 16 * 16
+    let height = width * 9 / 16 / 16 * 16
+    return (CGSize(width: width, height: height), Int((120 * scale).rounded()))
+  }
+
+  func openDesktop(for device: Device) async {
     trustDevice(device.id)
     let pseudoApp = InstalledApp(packageName: "desktop", label: "Desktop", iconPNG: nil)
     let key = fusionKey(serial: device.id, packageName: pseudoApp.packageName)
@@ -284,10 +301,13 @@ final class SessionCoordinator: ObservableObject {
       let renderer = controller.renderer
       let resources = try ResourceLocator.scrcpyResources()
       let launcher = FusionLauncher(adb: adb, scrcpyResources: resources)
+      let display = Self.desktopDisplay(on: controller.window?.screen ?? NSScreen.main)
       let session = try await launcher.openDesktop(
         serial: device.id,
-        size: size,
-        dpi: dpi,
+        size: display.size,
+        dpi: display.dpi,
+        videoCodec: UserDefaults.standard.string(forKey: "mirror.codec") ?? "h265",
+        videoBitRate: Self.desktopVideoBitRate,
         frameSink: { pixelBuffer, _ in
           renderer.render(pixelBuffer: pixelBuffer)
         }
