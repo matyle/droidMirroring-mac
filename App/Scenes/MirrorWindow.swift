@@ -727,29 +727,40 @@ final class MirrorWindowController: NSWindowController {
 
     if !hasSetInitialFrame {
       hasSetInitialFrame = true
-      if !restoreWindowFrame() {
+      if let saved = savedWindowFrame() {
+        // The saved frame can come from another panel or rotation (a Fold's near-square
+        // inner screen vs its tall cover screen), so only its place and size carry over.
+        window.setFrame(frame(keepingAreaOf: saved, aspect: aspect, in: window), display: true)
+        window.invalidateShadow()
+      } else {
         setInitialFrame(deviceSize: size, window: window)
       }
       return
     }
     guard changed else { return }
 
-    let oldFrame = window.frame
-    let oldContent = window.contentRect(forFrameRect: oldFrame).size
-    let oldArea = max(1, oldContent.width * oldContent.height)
-    let scale = sqrt(oldArea / (aspect.width * aspect.height))
-    let newContent = CGSize(width: aspect.width * scale, height: aspect.height * scale)
-    let newFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
-    var finalFrame = newFrame
-    finalFrame.origin = CGPoint(
-      x: oldFrame.midX - finalFrame.width / 2,
-      y: oldFrame.midY - finalFrame.height / 2
-    )
     // `animate: true` makes NSWindow interpolate the frame, but during that
     // animation the rounded-bezel mask and the titlebar layer fall briefly
     // out of sync — you see a black square flash. Instant resize avoids it.
-    window.setFrame(finalFrame, display: true, animate: false)
+    window.setFrame(frame(keepingAreaOf: window.frame, aspect: aspect, in: window), display: true, animate: false)
     window.invalidateShadow()
+  }
+
+  /// A frame whose content has `aspect` and the same area as `frame`'s content, centred
+  /// on `frame`, shrunk if needed to fit the visible area of the screen it's on.
+  private func frame(keepingAreaOf frame: NSRect, aspect: NSSize, in window: NSWindow) -> NSRect {
+    let content = window.contentRect(forFrameRect: frame).size
+    let scale = sqrt(max(1, content.width * content.height) / (aspect.width * aspect.height))
+    var newContent = CGSize(width: aspect.width * scale, height: aspect.height * scale)
+    let screen = NSScreen.screens.first { $0.visibleFrame.intersects(frame) } ?? window.screen ?? NSScreen.main
+    if let visible = screen?.visibleFrame {
+      let fullFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
+      let shrink = min(1, visible.width / fullFrame.width, visible.height / fullFrame.height)
+      newContent = CGSize(width: newContent.width * shrink, height: newContent.height * shrink)
+    }
+    var result = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
+    result.origin = CGPoint(x: frame.midX - result.width / 2, y: frame.midY - result.height / 2)
+    return result
   }
 
   private func setInitialFrame(deviceSize: CGSize, window: NSWindow) {
@@ -778,17 +789,13 @@ final class MirrorWindowController: NSWindowController {
     UserDefaults.standard.set(["x": f.origin.x, "y": f.origin.y, "width": f.size.width, "height": f.size.height], forKey: "mirror.windowFrame.\(s)")
   }
 
-  @discardableResult
-  private func restoreWindowFrame() -> Bool {
+  /// The frame saved when this phone's mirror window last closed, if it's still on a screen.
+  private func savedWindowFrame() -> NSRect? {
     guard let s = deviceSerial,
           let d = UserDefaults.standard.dictionary(forKey: "mirror.windowFrame.\(s)") as? [String: CGFloat],
-          let x = d["x"], let y = d["y"], let w = d["width"], let h = d["height"],
-          let win = self.window else { return false }
+          let x = d["x"], let y = d["y"], let w = d["width"], let h = d["height"] else { return nil }
     let f = NSRect(x: x, y: y, width: w, height: h)
-    guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) else { return false }
-    win.setFrame(f, display: true)
-    win.invalidateShadow()
-    return true
+    return NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) ? f : nil
   }
 
   private func aspectRatio(for deviceSize: CGSize) -> NSSize {
