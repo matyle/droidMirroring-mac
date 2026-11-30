@@ -6,6 +6,9 @@ import MirrorEngine
 import ScrcpyClient
 import SharedModels
 import SwiftUI
+import os
+
+private let log = Logger(subsystem: "com.droidmirroring.app", category: "mirror-window")
 
 /// Free-standing mirror window. One per device.
 @MainActor
@@ -37,6 +40,10 @@ final class MirrorWindowController: NSWindowController {
   private let adb = ADBClient()
   private var screenStatePoller: Timer?
   private var autoScreenOffEnabled = false   // whether the user wants auto-off
+  /// Phone is asleep (not just its panel powered off): touches and keys are dropped
+  /// until it wakes, and the mirror shows black.
+  private var isDeviceAsleep = false
+  private var lastWakeRequest = Date.distantPast
   /// Device media volume saved before we muted it — restored when switching
   /// back to "phone" mode so we don't leave the phone permanently silent.
   private var savedDeviceVolume: Int?
@@ -240,6 +247,7 @@ final class MirrorWindowController: NSWindowController {
       self.eventView.controlSink = { msg in
         Task { try? await writer.send(msg) }
       }
+      self.eventView.wakeIfAsleep = { [weak self] in self?.wakeIfAsleep() ?? false }
       if let reader {
         let bridge = ClipboardBridge(writer: writer, reader: reader)
         bridge.enabled = clipboardOn
@@ -278,7 +286,7 @@ final class MirrorWindowController: NSWindowController {
 
     // Wake screen on reconnect if already off — prevents deep sleep from re-applying screen-off
     if !isRestarting, autoScreenOff {
-      let alreadyOff = await queryDeviceScreenOff(serial: deviceSerial ?? "")
+      let alreadyOff = await queryDeviceAsleep(serial: deviceSerial ?? "") ?? isScreenOff
       if alreadyOff { try? await writer.send(.setScreenPowerMode(2)); await MainActor.run { self.isScreenOff = false } }
       else { try? await writer.send(.setScreenPowerMode(0)); await MainActor.run { self.isScreenOff = true } }
     }
@@ -334,6 +342,7 @@ final class MirrorWindowController: NSWindowController {
   }
 
   @objc private func wakeDevice() {
+    if wakeIfAsleep() { return }
     // Use setScreenPowerMode(NORMAL) to properly wake the device screen
     isScreenOff = false
     window?.toolbar?.validateVisibleItems()
@@ -453,6 +462,7 @@ final class MirrorWindowController: NSWindowController {
   }
 
   @objc private func toggleScreenOff() {
+    if wakeIfAsleep() { return }
     // Flip to the *desired* state — the poller will reconcile if the device
     // doesn't match (e.g. user already unlocked manually).
     let turnOff = !isScreenOff
@@ -515,9 +525,15 @@ final class MirrorWindowController: NSWindowController {
       guard let self, let serial = self.deviceSerial else { return }
       Task.detached { [weak self] in
         guard let self else { return }
-        let actuallyOff = await self.queryDeviceScreenOff(serial: serial)
+        let queriedAt = Date()
+        guard let actuallyOff = await self.queryDeviceAsleep(serial: serial) else { return }
         let wantsAutoOff = await self.autoScreenOffEnabled
         await MainActor.run {
+          // A reading taken before the last wake request predates that wake.
+          if (queriedAt > self.lastWakeRequest || !actuallyOff), self.isDeviceAsleep != actuallyOff {
+            log.notice("phone \(actuallyOff ? "asleep" : "awake", privacy: .public)")
+            self.isDeviceAsleep = actuallyOff
+          }
           let changed = self.isScreenOff != actuallyOff
           if changed {
             self.isScreenOff = actuallyOff
@@ -537,8 +553,9 @@ final class MirrorWindowController: NSWindowController {
     }
   }
 
-  /// Returns `true` when the device display is off / dozing.
-  private func queryDeviceScreenOff(serial: String) async -> Bool {
+  /// `true` when the phone is asleep or dozing; a panel powered off by the mirror
+  /// still counts as awake. `nil` when the state couldn't be read.
+  private func queryDeviceAsleep(serial: String) async -> Bool? {
     do {
       let out = try await adb.shell("dumpsys power", serial: serial)
       // mWakefulness: Awake | Asleep | Doze | DozeSuspend
@@ -546,10 +563,29 @@ final class MirrorWindowController: NSWindowController {
         let value = out[range.upperBound...].prefix { $0.isLetter }
         return value != "Awake"
       }
-    } catch {
-      // ADB unavailable or device disconnected — keep current state.
+    } catch {}
+    return nil
+  }
+
+  /// Wakes the phone if it is asleep. Returns `true` when it did, in which case the
+  /// click / key that triggered it must not be forwarded: it would land on the
+  /// lock screen or an app mid-wake.
+  private func wakeIfAsleep() -> Bool {
+    guard isDeviceAsleep else { return false }
+    isDeviceAsleep = false
+    lastWakeRequest = Date()
+    Task {
+      guard let writer = await session.control else {
+        log.error("wake skipped: no control channel")
+        return
+      }
+      log.notice("waking phone from mirror input")
+      // KEYCODE_WAKEUP rather than POWER: it can't put an already-awake phone to sleep.
+      // If the mirror had the panel off, scrcpy-server turns it back off after the wake.
+      try? await writer.send(.keycode(224, action: .down))
+      try? await writer.send(.keycode(224, action: .up))
     }
-    return isScreenOff
+    return true
   }
 
   @objc private func openFiles() {

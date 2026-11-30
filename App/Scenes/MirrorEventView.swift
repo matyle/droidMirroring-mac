@@ -9,6 +9,11 @@ final class MirrorEventView: NSView, NSTextInputClient {
   /// Extrapolate a burst of moves past the release point so Android reads a fling.
   /// Right for phone scrolling, wrong for dragging freeform windows.
   var flingExtrapolation = true
+  /// Asked before a click or key press is forwarded; `true` means it woke a sleeping
+  /// phone instead and the rest of that click / key must be dropped.
+  var wakeIfAsleep: (() -> Bool)?
+  private var leftClickWokeDevice = false
+  private var rightClickWokeDevice = false
 
   private var markedText: NSMutableAttributedString?
   private var isComposingIME = false
@@ -41,9 +46,10 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.makeFirstResponder(self) }
 
   private var dragStartDevice: (Int32, Int32)?; private var dragMoved = false; private var dragStartTimestamp: TimeInterval = 0
-  override func mouseDown(with e: NSEvent) { currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
-  override func mouseDragged(with e: NSEvent) { dragMoved = true; sendTouch(.move, event: e) }
+  override func mouseDown(with e: NSEvent) { if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
+  override func mouseDragged(with e: NSEvent) { if leftClickWokeDevice { return }; dragMoved = true; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
+    if leftClickWokeDevice { leftClickWokeDevice = false; return }
     if flingExtrapolation, dragMoved, let start = dragStartDevice, let cur = devicePoint(for: e) {
       let dy = (cur.1 - start.1) * 3; let dx = (cur.0 - start.0) * 3
       let moved = abs(cur.1 - start.1) + abs(cur.0 - start.0)
@@ -58,8 +64,8 @@ final class MirrorEventView: NSView, NSTextInputClient {
     sendTouch(.up, event: e); currentButtons.remove(.primary); dragStartDevice = nil; dragMoved = false
   }
   override func mouseMoved(with e: NSEvent) { sendTouch(.hoverMove, event: e) }
-  override func rightMouseDown(with e: NSEvent) { controlSink?(.backOrScreenOn(action: .down)) }
-  override func rightMouseUp(with e: NSEvent) { controlSink?(.backOrScreenOn(action: .up)) }
+  override func rightMouseDown(with e: NSEvent) { if wakeIfAsleep?() == true { rightClickWokeDevice = true; return }; controlSink?(.backOrScreenOn(action: .down)) }
+  override func rightMouseUp(with e: NSEvent) { if rightClickWokeDevice { rightClickWokeDevice = false; return }; controlSink?(.backOrScreenOn(action: .up)) }
 
   private var scrollOrigin: (Int32, Int32)?
   private var hScrollPrimed = false
@@ -238,6 +244,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
     return n.contains("pinyin") || n.contains("wubi") || n.contains("cangjie") || n.contains("bopomofo") || n.contains("japanese") || n.contains("korean") || n.contains("简体") || n.contains("繁体") || n.contains("拼音") || n.contains("五笔") || n.contains("仓颉") || n.contains("注音") || n.contains("微信") || n.contains("搜狗") || n.contains("百度")
   }
   override func keyDown(with e: NSEvent) {
+    if wakeIfAsleep?() == true { return }
     if uhidKeyboard?.handleKeyDown(with: e) == true { return }
     if let kc = MirrorKeyMap.androidKeycode(for: e) {
       if let m = markedText, m.length > 0 { let t = m.string; markedText = nil; isComposingIME = false; if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
