@@ -37,6 +37,17 @@ enum HIDKeyboard {
     case kVK_F9: return 0x42; case kVK_F10: return 0x43; case kVK_F11: return 0x44; case kVK_F12: return 0x45
     case kVK_ForwardDelete: return 0x4C; case kVK_RightArrow: return 0x4F; case kVK_LeftArrow: return 0x50
     case kVK_DownArrow: return 0x51; case kVK_UpArrow: return 0x52
+    case kVK_Help: return 0x49; case kVK_Home: return 0x4A; case kVK_PageUp: return 0x4B
+    case kVK_End: return 0x4D; case kVK_PageDown: return 0x4E
+    // Keypad digits and point go out as the main-row keys: Android reads HID keypad
+    // digits as arrows/Home/End while Num Lock is off, and Mac keyboards have no Num Lock.
+    case kVK_ANSI_Keypad1: return 0x1E; case kVK_ANSI_Keypad2: return 0x1F; case kVK_ANSI_Keypad3: return 0x20
+    case kVK_ANSI_Keypad4: return 0x21; case kVK_ANSI_Keypad5: return 0x22; case kVK_ANSI_Keypad6: return 0x23
+    case kVK_ANSI_Keypad7: return 0x24; case kVK_ANSI_Keypad8: return 0x25; case kVK_ANSI_Keypad9: return 0x26
+    case kVK_ANSI_Keypad0: return 0x27; case kVK_ANSI_KeypadDecimal: return 0x37
+    case kVK_ANSI_KeypadDivide: return 0x54; case kVK_ANSI_KeypadMultiply: return 0x55
+    case kVK_ANSI_KeypadMinus: return 0x56; case kVK_ANSI_KeypadPlus: return 0x57
+    case kVK_ANSI_KeypadEnter: return 0x28; case kVK_ANSI_KeypadEquals: return 0x2E
     default: return nil
     }
   }
@@ -71,7 +82,14 @@ final class UHIDKeyboardManager {
 
   @discardableResult func handleKeyDown(with e: NSEvent) -> Bool {
     guard let h = HIDKeyboard.hidKeycode(macKeyCode: e.keyCode) else { return false }
-    if !pressedKeys.contains(h) { pressedKeys.append(h) }; sync(e); flush(); return true
+    sync(e)
+    if e.modifierFlags.contains(.command) {
+      // macOS sends no keyUp for a key released while ⌘ is held: tap it, or it stays down.
+      pressedKeys.append(h); flush()
+      pressedKeys.removeAll { $0 == h }; flush()
+      return true
+    }
+    if !pressedKeys.contains(h) { pressedKeys.append(h) }; flush(); return true
   }
 
   @discardableResult func handleKeyUp(with e: NSEvent) -> Bool {
@@ -81,6 +99,9 @@ final class UHIDKeyboardManager {
 
   func handleFlagsChanged(with e: NSEvent) { sync(e); flush() }
 
-  private func sync(_ e: NSEvent) { var m: UInt8 = 0; let f = e.modifierFlags; if f.contains(.control) { m |= 0x01 }; if f.contains(.shift) { m |= 0x02 }; if f.contains(.option) { m |= 0x04 }; if f.contains(.command) { m |= 0x08 }; activeModifiers = m }
+  /// ⌘ goes out as Ctrl, like Control: copy, paste, select all and undo are Ctrl combinations
+  /// in Android apps and on Windows PCs reached through remote-desktop apps, and a lone Meta
+  /// press opens the launcher in desktop mode.
+  private func sync(_ e: NSEvent) { var m: UInt8 = 0; let f = e.modifierFlags; if f.contains(.control) || f.contains(.command) { m |= 0x01 }; if f.contains(.shift) { m |= 0x02 }; if f.contains(.option) { m |= 0x04 }; activeModifiers = m }
   private func flush() { sink(ControlMessage.uhidInput(id: deviceId, data: HIDKeyboard.makeReport(modifiers: activeModifiers, keycodes: pressedKeys))) }
 }

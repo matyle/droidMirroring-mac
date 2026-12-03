@@ -43,7 +43,35 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
   override func updateTrackingAreas() { super.updateTrackingAreas(); if let e = trackingArea { removeTrackingArea(e) }; let a = NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil); addTrackingArea(a); trackingArea = a }
-  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.makeFirstResponder(self) }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    window?.makeFirstResponder(self)
+    if let monitor = shortcutMonitor { NSEvent.removeMonitor(monitor); shortcutMonitor = nil }
+    guard window != nil else { return }
+    // A local monitor sees ⌘ combinations before the Mac menus can claim them.
+    shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, self.sendsShortcutToPhone(event), let keyboard = self.uhidKeyboard,
+            keyboard.handleKeyDown(with: event) else { return event }
+      return nil
+    }
+  }
+
+  deinit {
+    if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+  }
+
+  private var shortcutMonitor: Any?
+  /// ⌘Q, ⌘W, ⌘H, ⌘M, ⌘, (Settings), ⌘. (the ⋯ panel), ⌘R (refresh the display), ⌘` (next window).
+  private static let macShortcutKeys: Set<Int> = [
+    kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Period, kVK_ANSI_R, kVK_ANSI_Grave,
+  ]
+
+  /// ⌘ combinations go to the phone (as Ctrl, see UHIDKeyboardManager) while this view has
+  /// focus, except the ones that run the Mac window.
+  private func sendsShortcutToPhone(_ e: NSEvent) -> Bool {
+    e.modifierFlags.contains(.command) && e.window === window && window?.firstResponder === self
+      && !Self.macShortcutKeys.contains(Int(e.keyCode))
+  }
 
   private var dragStartDevice: (Int32, Int32)?; private var dragMoved = false; private var dragStartTimestamp: TimeInterval = 0
   override func mouseDown(with e: NSEvent) { if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
