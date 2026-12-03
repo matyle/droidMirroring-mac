@@ -23,6 +23,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   private var isPinned = false
   private var isRecording = false
   private let statusModel = FusionStatusModel()
+  /// Sends control messages one at a time, in the order they were queued.
+  private var controlSender: Task<Void, Never>?
 
   init(appLabel: String) throws {
     let renderer = try MetalFrameRenderer()
@@ -75,6 +77,9 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   required init?(coder: NSCoder) { fatalError() }
 
   func windowWillClose(_ notification: Notification) {
+    // The UHID keyboard goes away with the session's control socket.
+    controlSender?.cancel()
+    controlSender = nil
     let recorder = self.recorder
     let session = self.fusion?.mirrorSession
     Task {
@@ -96,14 +101,25 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     )
     let deviceName = await session.mirrorSession.deviceName
     let displayId = session.virtualDisplayId
+    let (messages, queue) = AsyncStream.makeStream(of: ControlMessage.self)
     await MainActor.run {
-      self.eventView.controlSink = { msg in
-        Task { try? await writer.send(msg) }
-      }
+      // One Task per message could deliver a key-up before its key-down and leave a key stuck.
+      self.controlSender = Task { for await msg in messages { try? await writer.send(msg) } }
+      self.eventView.controlSink = { queue.yield($0) }
       self.statusModel.deviceName = deviceName
       self.statusModel.displayId = displayId
       self.statusModel.resolution = "\(Int(initialSize.width))×\(Int(initialSize.height))"
       self.applyDimensions(initialSize)
+    }
+
+    // A virtual hardware keyboard, as in phone mode: remote-desktop clients such as UU
+    // Remote read real key presses and ignore text pasted in through the clipboard.
+    // Created after the control channel settles, matching the phone mirror window.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await MainActor.run {
+      let keyboard = UHIDKeyboardManager { queue.yield($0) }
+      self.eventView.uhidKeyboard = keyboard
+      keyboard.create()
     }
   }
 
