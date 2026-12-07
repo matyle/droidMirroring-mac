@@ -16,6 +16,7 @@ public struct ScrcpyOptions: Sendable {
   public var videoBitRate: Int        // bps
   public var maxFps: Int
   public var videoCodec: String       // "h264" | "h265" | "av1"
+  public var videoEncoder: String?    // MediaCodec name, e.g. "c2.android.avc.encoder"; nil = device default
   public var audioCodec: String       // "aac" | "opus" | "raw"
   public var audioEnabled: Bool
   public var controlEnabled: Bool
@@ -27,6 +28,7 @@ public struct ScrcpyOptions: Sendable {
     videoBitRate: Int = 4_000_000,
     maxFps: Int = 60,
     videoCodec: String = "h265",
+    videoEncoder: String? = nil,
     audioCodec: String = "opus",
     audioEnabled: Bool = true,
     controlEnabled: Bool = true,
@@ -37,6 +39,7 @@ public struct ScrcpyOptions: Sendable {
     self.videoBitRate = videoBitRate
     self.maxFps = maxFps
     self.videoCodec = videoCodec
+    self.videoEncoder = videoEncoder
     self.audioCodec = audioCodec
     self.audioEnabled = audioEnabled
     self.controlEnabled = controlEnabled
@@ -60,6 +63,7 @@ public struct ScrcpyOptions: Sendable {
       "cleanup=true",
       "raw_stream=false",
     ]
+    if let videoEncoder { args.append("video_encoder=\(videoEncoder)") }
     if maxSize > 0 { args.append("max_size=\(maxSize)") }
     if let nd = newDisplay { args.append("new_display=\(nd)") }
     return args
@@ -108,6 +112,7 @@ public actor ScrcpyServerLauncher {
   private let sessionId: String
   private var acceptor: SocketAcceptor?
   private var shellConnection: ADBConnection?
+  private var serverOutput: ServerOutput?
   private var localAbstractName: String { "scrcpy_\(sessionId)" }
   private var remoteJarPath: String { "/data/local/tmp/scrcpy-server-\(sessionId).jar" }
 
@@ -120,6 +125,8 @@ public actor ScrcpyServerLauncher {
     self.sessionId = String(format: "%08x", UInt32.random(in: 0..<0x7FFF_FFFF))
   }
 
+  /// Throws `ScrcpyLaunchError` when scrcpy-server starts but stops before
+  /// streaming; other errors come from pushing the jar or setting up `adb reverse`.
   public func launch(_ options: ScrcpyOptions) async throws -> Sockets {
     // 1. push the server jar to /data/local/tmp/
     try await pushServerJar()
@@ -133,49 +140,66 @@ public actor ScrcpyServerLauncher {
     // 3. ask the device to forward `localabstract:<name>` → `tcp:<localPort>`
     try await adb.reverse(remoteUnixSocket: localAbstractName, localPort: Int(localPort), serial: serial)
 
-    // 4. spawn `app_process` on the device. The shell connection stays open;
-    //    we drain its stdout in the background so we don't deadlock on its pipe.
+    // 4. spawn `app_process` on the device. The shell connection stays open for
+    //    the server's lifetime; its output is the server's log.
     let conn = ADBConnection(host: "127.0.0.1", port: 5037)
     try await conn.open()
     try await conn.sendCommand("host:transport:\(serial)")
     let cmd = buildAppProcessCommand(options: options)
     try await conn.sendCommand("shell:\(cmd)")
     self.shellConnection = conn
-    drainShellOutput(conn)
+    let output = ServerOutput()
+    self.serverOutput = output
+    drainShellOutput(conn, into: output, acceptor: acceptor)
 
     // 5. accept sockets in order: video → audio → control
-    let videoConn = try await acceptor.next()
-    let videoMeta = try await readVideoMetadata(videoConn)
+    do {
+      let videoConn = try await acceptor.next()
+      let videoMeta = try await readVideoMetadata(videoConn)
 
-    var audioConn: NWConnection?
-    if options.audioEnabled {
-      do {
-        audioConn = try await acceptor.next()
-      } catch {
-        // Audio socket failed (timeout / device has no audio HAL).
-        // Translate to a specific error so the caller can retry without audio.
-        log.warning("audio socket failed — device may lack audio support: \(error)")
-        throw DroidMirroringError.audioUnavailable(
-          "Audio socket did not connect within timeout. " +
-          "The device may lack an audio HAL (e.g. ZTE F50). " +
-          "Original error: \(error.localizedDescription)"
-        )
+      var audioConn: NWConnection?
+      if options.audioEnabled {
+        do {
+          audioConn = try await acceptor.next()
+        } catch {
+          throw await launchError(reason: "audio socket did not connect: \(error.localizedDescription)", fallback: .audio)
+        }
       }
-    }
 
-    var controlConn: NWConnection?
-    if options.controlEnabled {
-      controlConn = try await acceptor.next()
-    }
+      var controlConn: NWConnection?
+      if options.controlEnabled {
+        controlConn = try await acceptor.next()
+      }
 
-    return Sockets(
-      video: videoConn,
-      audio: audioConn,
-      control: controlConn,
-      deviceName: videoMeta.deviceName,
-      videoWidth: videoMeta.width,
-      videoHeight: videoMeta.height
-    )
+      return Sockets(
+        video: videoConn,
+        audio: audioConn,
+        control: controlConn,
+        deviceName: videoMeta.deviceName,
+        videoWidth: videoMeta.width,
+        videoHeight: videoMeta.height
+      )
+    } catch let error as ScrcpyLaunchError {
+      throw error
+    } catch {
+      throw await launchError(reason: error.localizedDescription, fallback: .unknown)
+    }
+  }
+
+  /// Builds the error for a server that stopped during startup. Waits briefly
+  /// for the shell stream to end: the server closes its sockets before its
+  /// last log lines reach us.
+  private func launchError(reason: String, fallback: ScrcpyLaunchFailure) async -> ScrcpyLaunchError {
+    guard let output = serverOutput else {
+      return ScrcpyLaunchError(failure: fallback, reason: reason, serverErrors: [])
+    }
+    await output.waitForEnd(timeout: 2)
+    let serverLog = ScrcpyServerLog.parse(await output.text)
+    var failure = ScrcpyLaunchFailure.classify(serverLog)
+    if failure == .unknown { failure = fallback }
+    let serverErrors = serverLog.errorRecords.map(\.message)
+    log.error("scrcpy-server launch failed (\(String(describing: failure), privacy: .public)): \(reason, privacy: .public)")
+    return ScrcpyLaunchError(failure: failure, reason: reason, serverErrors: serverErrors)
   }
 
   public func stop() async {
@@ -221,16 +245,19 @@ public actor ScrcpyServerLauncher {
     return "CLASSPATH=\(remoteJarPath) app_process / com.genymobile.scrcpy.Server \(ScrcpyServerVersion.current) \(args)"
   }
 
-  private func drainShellOutput(_ conn: ADBConnection) {
+  private func drainShellOutput(_ conn: ADBConnection, into output: ServerOutput, acceptor: SocketAcceptor) {
     Task.detached {
       while !Task.isCancelled {
         let chunk = (try? await conn.readAvailable(maxLength: 4096)) ?? Data()
         if chunk.isEmpty { break }
-        if let line = String(data: chunk, encoding: .utf8) {
-          // M5: forward to a structured logger
-          log.notice("scrcpy-server: \(line)")
+        for line in await output.append(chunk) {
+          log.notice("scrcpy-server: \(line, privacy: .public)")
         }
       }
+      for line in await output.finish() {
+        log.notice("scrcpy-server: \(line, privacy: .public)")
+      }
+      await acceptor.abort(DroidMirroringError.scrcpyProtocol("scrcpy-server exited"))
     }
   }
 
@@ -250,13 +277,22 @@ public actor ScrcpyServerLauncher {
   }
 
   private func readVideoMetadata(_ conn: NWConnection) async throws -> VideoMetadata {
-    let header = try await readExact(conn, count: 64 + 4 + 4 + 4)
-    let name = String(data: header[0..<64], encoding: .utf8)?
+    let nameBytes = try await readExact(conn, count: 64)
+    let name = String(data: nameBytes, encoding: .utf8)?
       .trimmingCharacters(in: CharacterSet(charactersIn: "\0")) ?? ""
-    let codecId = header.subdata(in: 64..<68).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
-    let width = header.subdata(in: 68..<72).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
-    let height = header.subdata(in: 72..<76).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
+    let codecId = try await readUInt32(conn)
+    // Codec id 0 / 1 means the server disabled the stream instead of sending a header:
+    // https://github.com/Genymobile/scrcpy/blob/v3.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+    if codecId == 0 || codecId == 1 {
+      throw DroidMirroringError.scrcpyProtocol("scrcpy-server disabled the video stream (code \(codecId))")
+    }
+    let width = try await readUInt32(conn)
+    let height = try await readUInt32(conn)
     return VideoMetadata(deviceName: name, codecId: codecId, width: width, height: height)
+  }
+
+  private func readUInt32(_ conn: NWConnection) async throws -> UInt32 {
+    try await readExact(conn, count: 4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.bigEndian
   }
 
   private func readExact(_ conn: NWConnection, count: Int) async throws -> Data {
@@ -264,11 +300,57 @@ public actor ScrcpyServerLauncher {
       conn.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
         if let error { cont.resume(throwing: error); return }
         guard let data, data.count == count else {
-          cont.resume(throwing: DroidMirroringError.scrcpyProtocol("short read on video socket"))
+          cont.resume(throwing: DroidMirroringError.scrcpyProtocol("video socket closed before the video header arrived"))
           return
         }
         cont.resume(returning: data)
       }
     }
+  }
+}
+
+/// Accumulates scrcpy-server's shell output and splits it into lines. Bytes are
+/// kept until a newline arrives so a UTF-8 sequence split across reads stays intact.
+/// Only the first `maxKeptLines` lines are kept for `text`: startup failures are
+/// explained there, and the server keeps running (and may log) for hours.
+private actor ServerOutput {
+  private static let maxKeptLines = 500
+  private var partial = Data()
+  private var lines: [String] = []
+  private var ended = false
+
+  var text: String { lines.joined(separator: "\n") }
+
+  /// Returns the lines completed by `chunk`.
+  func append(_ chunk: Data) -> [String] {
+    partial.append(chunk)
+    var completed: [String] = []
+    while let newline = partial.firstIndex(of: UInt8(ascii: "\n")) {
+      completed.append(decode(partial[partial.startIndex..<newline]))
+      partial.removeSubrange(partial.startIndex...newline)
+    }
+    lines.append(contentsOf: completed.prefix(max(0, Self.maxKeptLines - lines.count)))
+    return completed
+  }
+
+  /// Marks the stream ended; returns the trailing line without a newline, if any.
+  func finish() -> [String] {
+    ended = true
+    guard !partial.isEmpty else { return [] }
+    let last = decode(partial)
+    partial.removeAll()
+    lines.append(last)
+    return [last]
+  }
+
+  func waitForEnd(timeout: TimeInterval) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !ended, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+  }
+
+  private func decode(_ bytes: Data) -> String {
+    String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
   }
 }

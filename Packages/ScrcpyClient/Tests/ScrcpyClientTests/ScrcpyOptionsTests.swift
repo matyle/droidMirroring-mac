@@ -19,4 +19,10 @@ final class ScrcpyOptionsTests: XCTestCase {
     XCTAssertTrue(args.contains("max_size=1080"))
     XCTAssertTrue(args.contains("new_display=1920x1080/180"))
   }
+
+  func test_serverArgs_videoEncoderOnlyWhenSet() {
+    XCTAssertFalse(ScrcpyOptions().serverArgs(scid: "1").contains(where: { $0.hasPrefix("video_encoder=") }))
+    let args = ScrcpyOptions(videoEncoder: "c2.android.avc.encoder").serverArgs(scid: "1")
+    XCTAssertTrue(args.contains("video_encoder=c2.android.avc.encoder"))
+  }
 }

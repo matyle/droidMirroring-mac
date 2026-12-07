@@ -58,6 +58,13 @@ final class SessionCoordinator: ObservableObject {
   private var pollTasks: [String: Task<Void, Never>] = [:]
   private var autoMirroredSerials: Set<String> = []
   private var waitingController: WaitingMirrorWindowController?
+  private var launchFallbacks: [String: LaunchFallback] = [:]
+
+  /// Settings a device could not start with, found by `ScrcpyFallback` during this app run.
+  private struct LaunchFallback: Equatable {
+    var videoCodec: String?
+    var audioDisabled = false
+  }
 
   private var trustedKey = "mirror.trustedDeviceSerials"
   private var trusted: Set<String> {
@@ -148,89 +155,54 @@ final class SessionCoordinator: ObservableObject {
       height: pick?.height ?? 0,
       rotation: pick?.rotation ?? 0
     )
-    var controller: MirrorWindowController?
+    let controller: MirrorWindowController
     do {
-      let c = try MirrorWindowController(deviceName: device.model.isEmpty ? device.id : device.model)
-      c.deviceSerial = device.id
-      mirrorWindows[device.id] = c
-      c.showWindow(nil)
-      controller = c
-      try await launchSession(for: device, displayId: displayId, into: c)
-      startActiveDisplayPolling(for: device)
+      controller = try MirrorWindowController(deviceName: device.model.isEmpty ? device.id : device.model)
     } catch {
-      // ── Audio fallback ──────────────────────────────────────────────
-      // If the device has no audio HAL (e.g. ZTE F50), scrcpy-server may
-      // either (a) time out on the audio socket → audioUnavailable, or
-      // (b) crash entirely → scrcpyProtocol / short read.  In both cases
-      // retry with audio disabled so the user at least gets video.
-      let isAudioError: Bool = {
-        if case DroidMirroringError.audioUnavailable = error { return true }
-        return false
-      }()
-      let isScrcpyError: Bool = {
-        if case DroidMirroringError.scrcpyProtocol = error { return true }
-        return false
-      }()
-      if (isAudioError || isScrcpyError), let c = controller {
-        let reason = isAudioError ? "audio unavailable" : "scrcpy protocol error"
-        log.warning("\(reason) for \(device.id) — retrying without audio")
-        // Clean up the failed server process + reverse forward before retrying.
-        await c.session.stop()
-        do {
-          try await launchSession(for: device, displayId: displayId, into: c, audioEnabled: false)
-          startActiveDisplayPolling(for: device)
-          log.notice("mirror started without audio for \(device.id)")
-          return
-        } catch {
-          // Audio-disabled retry also failed — fall through to next handler
-          log.error("audio-disabled retry also failed for \(device.id): \(error)")
-        }
-      }
-
-      // If launch failed due to a bad display_id, clear the cache and retry with display 0.
-      // Skip this if we already retried above (audio / scrcpy error).
-      if !isAudioError && !isScrcpyError {
-        let errDesc = error.localizedDescription
-        if errDesc.contains("display") || errDesc.contains("short read") || errDesc.contains("scrcpy") {
-          log.error("launch failed for \(device.id): \(error). Retrying with displayId=0...")
-          activePanel.removeValue(forKey: device.id)
-          mirrorWindows[device.id]?.close()
-          mirrorWindows.removeValue(forKey: device.id)
-          // Retry
-          do {
-            let controller = try MirrorWindowController(deviceName: device.model.isEmpty ? device.id : device.model)
-            controller.deviceSerial = device.id
-            mirrorWindows[device.id] = controller
-            try await launchSession(for: device, displayId: 0, into: controller)
-            startActiveDisplayPolling(for: device)
-            return
-          } catch {
-            // Second failure — show detailed alert
-          }
-        }
-      }
-
-      let detailMsg = """
-        Device: \(device.model.isEmpty ? device.id : device.model)
-        SDK: \(device.androidSDK)
-        State: \(device.state.rawValue)
-        Transport: \(device.transport.rawValue)
-
-        If you see a protocol error, try:
-        1. Go to Settings → Advanced
-        2. Click "Clean up old scrcpy-server"
-        3. Reconnect the device
-
-        Error: \(error.localizedDescription)
-        """
-      let alert = NSAlert()
-      alert.messageText = "Failed to start Mirror"
-      alert.informativeText = detailMsg
-      alert.addButton(withTitle: "OK")
-      alert.runModal()
-      mirrorWindows[device.id]?.close()
-      mirrorWindows[device.id] = nil
+      NSAlert(error: error).runModal()
+      return
     }
+    controller.deviceSerial = device.id
+    mirrorWindows[device.id] = controller
+    controller.showWindow(nil)
+
+    let requested = launchOptions(for: device.id, displayId: displayId)
+    var options = requested
+    var attempts: [String] = []
+    while true {
+      do {
+        try await launchSession(for: device, options: options, into: controller)
+        rememberFallback(from: requested, to: options, for: device.id)
+        startActiveDisplayPolling(for: device)
+        return
+      } catch {
+        attempts.append("\(Self.describe(options)): \(error.localizedDescription)")
+        // Tears down the failed server and its reverse forward; the next attempt
+        // gets a fresh launcher with its own scid, port and forward.
+        await controller.session.stop()
+        guard let launchError = error as? ScrcpyLaunchError,
+              let next = ScrcpyFallback.nextOptions(after: launchError.failure, current: options)
+        else { break }
+        log.warning("mirror launch failed for \(device.id) (\(String(describing: launchError.failure), privacy: .public)), retrying with \(Self.describe(next), privacy: .public)")
+        options = next
+      }
+    }
+
+    log.error("mirror launch gave up for \(device.id): \(attempts.joined(separator: " | "), privacy: .public)")
+    let alert = NSAlert()
+    alert.messageText = "Failed to start Mirror"
+    alert.informativeText = """
+      Device: \(device.model.isEmpty ? device.id : device.model)
+      SDK: \(device.androidSDK)
+      Transport: \(device.transport.rawValue)
+
+      Attempts:
+      \(attempts.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n\n"))
+      """
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+    mirrorWindows[device.id]?.close()
+    mirrorWindows[device.id] = nil
   }
 
   func openFiles(for device: Device) {
@@ -400,15 +372,9 @@ final class SessionCoordinator: ObservableObject {
 
   // MARK: launch / relaunch
 
-  private func launchSession(
-    for device: Device,
-    displayId: Int,
-    into controller: MirrorWindowController,
-    audioEnabled: Bool = true
-  ) async throws {
-    let resources = try ResourceLocator.scrcpyResources()
-    let launcher = ScrcpyServerLauncher(adb: adb, serial: device.id, resources: resources)
-
+  /// Options for a mirror launch on `serial`: the user's Settings, with any
+  /// fallback that a previous launch on this device needed.
+  private func launchOptions(for serial: String, displayId: Int) -> ScrcpyOptions {
     // Pull video knobs from Settings so the user can dial heat ↔ smoothness.
     // Defaults match ScrcpyOptions: 4 Mbps / 60 fps / h265 — gentle on the
     // device's hardware encoder, which is the dominant heat source.
@@ -417,16 +383,42 @@ final class SessionCoordinator: ObservableObject {
     let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? 4
     let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
+    let fallback = launchFallbacks[serial]
 
-    let options = ScrcpyOptions(
+    return ScrcpyOptions(
       videoBitRate: bitrateMbps * 1_000_000,
       maxFps: maxFps,
-      videoCodec: codec,
+      videoCodec: fallback?.videoCodec ?? codec,
       audioCodec: "opus",
-      audioEnabled: audioEnabled && audioOutput == "mac",
+      audioEnabled: audioOutput == "mac" && !(fallback?.audioDisabled ?? false),
       controlEnabled: true,
       displayId: displayId
     )
+  }
+
+  /// Keeps codec / audio fallbacks for relaunches on this device (rotation,
+  /// fold, audio-output change), which would otherwise hit the same failure.
+  private func rememberFallback(from requested: ScrcpyOptions, to used: ScrcpyOptions, for serial: String) {
+    var fallback = launchFallbacks[serial] ?? LaunchFallback()
+    if used.videoCodec != requested.videoCodec { fallback.videoCodec = used.videoCodec }
+    if requested.audioEnabled && !used.audioEnabled { fallback.audioDisabled = true }
+    if fallback != LaunchFallback() {
+      launchFallbacks[serial] = fallback
+      log.notice("mirror on \(serial) uses fallback \(Self.describe(used), privacy: .public)")
+    }
+  }
+
+  private static func describe(_ options: ScrcpyOptions) -> String {
+    "\(options.videoCodec), audio \(options.audioEnabled ? "on" : "off"), display \(options.displayId)"
+  }
+
+  private func launchSession(
+    for device: Device,
+    options: ScrcpyOptions,
+    into controller: MirrorWindowController
+  ) async throws {
+    let resources = try ResourceLocator.scrcpyResources()
+    let launcher = ScrcpyServerLauncher(adb: adb, serial: device.id, resources: resources)
     try await controller.session.start(launcher: launcher, options: options)
     await controller.bindControl()
   }
@@ -451,7 +443,7 @@ final class SessionCoordinator: ObservableObject {
     await controller.session.stop()
 
     do {
-      try await launchSession(for: device, displayId: displayId, into: controller)
+      try await launchSession(for: device, options: launchOptions(for: serial, displayId: displayId), into: controller)
       startActiveDisplayPolling(for: device)
       log.notice("session restarted for \(serial)")
     } catch {
@@ -521,7 +513,7 @@ final class SessionCoordinator: ObservableObject {
     activePanel[device.id] = (id: pick.id, width: pick.width, height: pick.height, rotation: pick.rotation)
     await controller.session.stop()
     do {
-      try await launchSession(for: device, displayId: pick.id, into: controller)
+      try await launchSession(for: device, options: launchOptions(for: device.id, displayId: pick.id), into: controller)
       log.notice("relaunch OK id=\(pick.id) \(pick.width)x\(pick.height)")
     } catch {
       log.error("relaunch failed: \(error)")

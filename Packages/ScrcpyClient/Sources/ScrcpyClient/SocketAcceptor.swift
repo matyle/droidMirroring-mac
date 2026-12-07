@@ -11,6 +11,7 @@ public actor SocketAcceptor {
   private var listener: NWListener?
   private var pending: [NWConnection] = []
   private var waiters: [CheckedContinuation<NWConnection, Error>] = []
+  private var abortError: Error?
 
   public init(port: UInt16 = 0, expected: Int) throws {
     let p = NWEndpoint.Port(rawValue: port == 0 ? UInt16.random(in: 30_000..<60_000) : port)!
@@ -44,11 +45,20 @@ public actor SocketAcceptor {
     waiters.removeAll()
   }
 
+  /// No more connections will come (the server process exited): fail current
+  /// and future `next()` calls that have no already-accepted connection to return.
+  public func abort(_ error: Error) {
+    abortError = error
+    for w in waiters { w.resume(throwing: error) }
+    waiters.removeAll()
+  }
+
   /// Take the next connection (in arrival order). Blocks until one arrives.
   public func next(timeout: TimeInterval = 10) async throws -> NWConnection {
     if !pending.isEmpty {
       return pending.removeFirst()
     }
+    if let abortError { throw abortError }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (cont: CheckedContinuation<NWConnection, Error>) in
         waiters.append(cont)
