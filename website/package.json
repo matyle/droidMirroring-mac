@@ -1,0 +1,14 @@
+{
+  "name": "droidmirroring-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/schibsted-grotesk": "5.3.0",
+    "astro": "7.4.11"
+  }
+}
