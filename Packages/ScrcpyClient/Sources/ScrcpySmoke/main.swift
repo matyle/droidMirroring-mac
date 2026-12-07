@@ -19,12 +19,15 @@ struct ScrcpySmoke {
   static func run() async throws {
     let args = ProcessInfo.processInfo.arguments
     guard args.count >= 3 else {
-      print("usage: scrcpy-smoke <path-to-scrcpy-server.jar> <path-to-adb> [serial]")
+      print("usage: scrcpy-smoke <path-to-scrcpy-server.jar> <path-to-adb> [serial] [--codec C] [--encoder E] [--audio]")
       exit(2)
     }
     let jar = URL(fileURLWithPath: args[1])
     let adbBin = URL(fileURLWithPath: args[2])
-    let explicitSerial = args.count >= 4 ? args[3] : nil
+    let explicitSerial = args.count >= 4 && !args[3].hasPrefix("--") ? args[3] : nil
+    func flagValue(_ name: String) -> String? {
+      args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
 
     print("==> Bundled scrcpy-server: \(jar.path)")
     print("==> Bundled adb:           \(adbBin.path)")
@@ -46,16 +49,31 @@ struct ScrcpySmoke {
     print("==> manufacturer=\(mfg) sdk=\(sdkRaw)")
 
     let resources = ScrcpyServerLauncher.Resources(serverJar: jar, adbBinary: adbBin)
-    let launcher = ScrcpyServerLauncher(adb: adb, serial: device.id, resources: resources)
 
-    print("==> Launching scrcpy-server …")
-    let sockets = try await launcher.launch(ScrcpyOptions(
+    // Same fallback walk as the app's SessionCoordinator.startMirror.
+    var options = ScrcpyOptions(
       videoBitRate: 4_000_000,
       maxFps: 60,
-      videoCodec: "h264",
-      audioEnabled: false,
+      videoCodec: flagValue("--codec") ?? "h264",
+      videoEncoder: flagValue("--encoder"),
+      audioEnabled: args.contains("--audio"),
       controlEnabled: false
-    ))
+    )
+    var launcher: ScrcpyServerLauncher
+    var sockets: ScrcpyServerLauncher.Sockets
+    while true {
+      launcher = ScrcpyServerLauncher(adb: adb, serial: device.id, resources: resources)
+      print("==> Launching scrcpy-server (\(options.videoCodec), encoder \(options.videoEncoder ?? "default"), audio \(options.audioEnabled)) …")
+      do {
+        sockets = try await launcher.launch(options)
+        break
+      } catch let error as ScrcpyLaunchError {
+        await launcher.stop()
+        print("    launch failed [\(error.failure)]: \(error.localizedDescription)")
+        guard let next = ScrcpyFallback.nextOptions(after: error.failure, current: options) else { throw error }
+        options = next
+      }
+    }
     print("==> Sockets established")
     print("    device name : \(sockets.deviceName)")
     print("    video size  : \(sockets.videoWidth) x \(sockets.videoHeight)")

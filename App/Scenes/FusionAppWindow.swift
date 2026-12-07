@@ -6,6 +6,21 @@ import FusionEngine
 import MirrorEngine
 import ScrcpyClient
 
+/// How a desktop-mode window forwards the Mac mouse. Read when the window attaches to its session.
+enum DesktopMouseInput: String {
+  case touch
+  case uhid
+
+  static let defaultsKey = "desktop.mouseInput"
+  /// Touch by default: scrcpy-server 3.1 does not tie a UHID device to its virtual display
+  /// (upstream added that in 3.3, Android 15+ only), so the HID pointer lands on the phone's main screen.
+  static let fallback = DesktopMouseInput.touch
+
+  static var current: DesktopMouseInput {
+    UserDefaults.standard.string(forKey: defaultsKey).flatMap(DesktopMouseInput.init) ?? fallback
+  }
+}
+
 /// One macOS window per Android freeform app. Borderless-ish look (transparent
 /// titlebar, hidden title text); the toolbar exposes only window-scoped actions
 /// (Pin, Screenshot, Record) — Back/Home/Recents belong to the device, not to
@@ -23,8 +38,12 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   private var isPinned = false
   private var isRecording = false
   private let statusModel = FusionStatusModel()
-  /// Sends control messages one at a time, in the order they were queued.
-  private var controlSender: Task<Void, Never>?
+  /// Runs once from `windowWillClose`, for both user and programmatic closes.
+  var onClose: (() -> Void)?
+  /// Single ordered path to the control socket; HID button reports must not overtake each other.
+  private var controlQueue: AsyncStream<ControlMessage>.Continuation?
+  private var controlPump: Task<Void, Never>?
+  private var didClose = false
 
   init(appLabel: String) throws {
     let renderer = try MetalFrameRenderer()
@@ -75,9 +94,16 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   required init?(coder: NSCoder) { fatalError() }
 
   func windowWillClose(_ notification: Notification) {
-    // The UHID keyboard goes away with the session's control socket.
-    controlSender?.cancel()
-    controlSender = nil
+    didClose = true
+    onClose?()
+    onClose = nil
+    eventView.uhidMouse?.destroy()
+    eventView.uhidMouse = nil
+    eventView.uhidKeyboard?.destroy()
+    eventView.uhidKeyboard = nil
+    controlQueue?.finish()
+    controlQueue = nil
+    let pump = controlPump
     let recorder = self.recorder
     let session = self.fusion?.mirrorSession
     Task {
@@ -86,8 +112,13 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
           recorder.stop { _ in cont.resume() }
         }
       }
+      await pump?.value
       await session?.stop()
     }
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    eventView.releaseMouseCapture()
   }
 
   func attach(_ session: FusionSession) async {
@@ -99,15 +130,33 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     )
     let deviceName = await session.mirrorSession.deviceName
     let displayId = session.virtualDisplayId
-    let (messages, queue) = AsyncStream.makeStream(of: ControlMessage.self)
-    await MainActor.run {
-      // One Task per message could deliver a key-up before its key-down and leave a key stuck.
-      self.controlSender = Task { for await msg in messages { try? await writer.send(msg) } }
-      self.eventView.controlSink = { queue.yield($0) }
+    let attached = await MainActor.run { () -> Bool in
+      // The user can close the window while the launch is still running.
+      guard !self.didClose else { return false }
+      let (stream, queue) = AsyncStream<ControlMessage>.makeStream()
+      self.controlQueue = queue
+      self.controlPump = Task {
+        for await msg in stream { try? await writer.send(msg) }
+      }
+      self.eventView.controlSink = { msg in queue.yield(msg) }
+      if DesktopMouseInput.current == .uhid {
+        let mouse = UHIDMouseManager { msg in queue.yield(msg) }
+        mouse.create()
+        self.eventView.uhidMouse = mouse
+        self.eventView.onMouseCaptureChanged = { [weak self] captured in
+          self?.statusModel.mouseHint = Self.mouseHint(captured: captured)
+        }
+        self.statusModel.mouseHint = Self.mouseHint(captured: false)
+      }
       self.statusModel.deviceName = deviceName
       self.statusModel.displayId = displayId
       self.statusModel.resolution = "\(Int(initialSize.width))×\(Int(initialSize.height))"
       self.applyDimensions(initialSize)
+      return true
+    }
+    if !attached {
+      await session.mirrorSession.stop()
+      return
     }
 
     // A virtual hardware keyboard, as in phone mode: remote-desktop clients such as UU
@@ -115,10 +164,16 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     // Created after the control channel settles, matching the phone mirror window.
     try? await Task.sleep(nanoseconds: 300_000_000)
     await MainActor.run {
+      guard !self.didClose, let queue = self.controlQueue else { return }
       let keyboard = UHIDKeyboardManager { queue.yield($0) }
       self.eventView.uhidKeyboard = keyboard
       keyboard.create()
     }
+  }
+
+  private static func mouseHint(captured: Bool) -> String {
+    captured ? String(localized: "Mouse captured · press left ⌘ or ⌥ to release")
+             : String(localized: "Click inside to control with the mouse")
   }
 
   // MARK: NSToolbarDelegate
@@ -312,6 +367,8 @@ final class FusionStatusModel: ObservableObject {
   @Published var deviceName: String = ""
   @Published var displayId: Int = -1
   @Published var resolution: String = ""
+  /// Set only in UHID mouse mode.
+  @Published var mouseHint: String?
 }
 
 /// Vertical stack: Metal mirror view on top, a thin status footer at the bottom.
@@ -339,6 +396,11 @@ private struct FusionWindowContent: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
+        if let hint = status.mouseHint {
+          Label(hint, systemImage: "computermouse")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 6)

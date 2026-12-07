@@ -16,6 +16,8 @@ public final class VTDecoder: @unchecked Sendable {
 
   private var formatDescription: CMVideoFormatDescription?
   private var session: VTDecompressionSession?
+  /// The output callback's refcon; retained for exactly as long as `session` exists.
+  private var sessionSink: Unmanaged<OutputSink>?
 
   // HEVC parameter sets — wait until we have all three before building the format.
   private var vps: Data?
@@ -28,21 +30,20 @@ public final class VTDecoder: @unchecked Sendable {
   }
 
   deinit {
-    if let s = session { VTDecompressionSessionInvalidate(s) }
+    invalidateSession()
   }
 
   /// Feed an Annex-B encoded packet. May contain parameter sets (config packet)
   /// or a coded picture. Decoded frames are delivered via `onFrame`.
   public func feed(packet: Data, pts: CMTime, isConfig: Bool) throws {
-    let nalus = NALU.split(annexB: packet)
     if isConfig {
-      try ingestParameterSets(nalus)
+      ingestParameterSets(NALU.parameterSets(annexB: packet, codec: codec))
       return
     }
     try ensureSession()
     guard let format = formatDescription, let session = session else { return }
-    let avcc = avccPayload(from: nalus)
-    let sampleBuffer = try makeSampleBuffer(avcc: avcc, pts: pts, format: format)
+    guard let block = try NALU.avccBlockBuffer(annexB: packet) else { return }
+    let sampleBuffer = try makeSampleBuffer(block: block, pts: pts, format: format)
     var flagsOut: VTDecodeInfoFlags = []
     let status = VTDecompressionSessionDecodeFrame(
       session,
@@ -58,35 +59,31 @@ public final class VTDecoder: @unchecked Sendable {
 
   /// Drop session + parameter sets. Next config packet rebuilds everything.
   public func reset() {
-    if let s = session { VTDecompressionSessionInvalidate(s); self.session = nil }
+    invalidateSession()
     formatDescription = nil
     vps = nil; sps = nil; pps = nil
   }
 
   // MARK: parameter sets
 
-  private func ingestParameterSets(_ nalus: [Data]) throws {
-    switch codec {
-    case .h265:
-      for nal in nalus {
-        switch NALU.hevcType(of: nal) {
-        case NALU.HEVCType.vpsNut.rawValue: vps = nal
-        case NALU.HEVCType.spsNut.rawValue: sps = nal
-        case NALU.HEVCType.ppsNut.rawValue: pps = nal
-        default: break
-        }
-      }
-    case .h264:
-      for nal in nalus {
-        switch NALU.avcType(of: nal) {
-        case NALU.AVCType.sps.rawValue: sps = nal
-        case NALU.AVCType.pps.rawValue: pps = nal
-        default: break
-        }
-      }
-    }
+  /// Sets missing from `sets` keep their previous value.
+  private func ingestParameterSets(_ sets: NALU.ParameterSets) {
+    vps = sets.vps ?? vps
+    sps = sets.sps ?? sps
+    pps = sets.pps ?? pps
     formatDescription = nil
-    if let s = session { VTDecompressionSessionInvalidate(s); self.session = nil }
+    invalidateSession()
+  }
+
+  /// Blocks until every frame already submitted has been delivered (or dropped), then
+  /// tears the session down. No output callback runs after this returns.
+  private func invalidateSession() {
+    guard let s = session else { return }
+    VTDecompressionSessionWaitForAsynchronousFrames(s)
+    VTDecompressionSessionInvalidate(s)
+    session = nil
+    sessionSink?.release()
+    sessionSink = nil
   }
 
   private func ensureSession() throws {
@@ -101,9 +98,10 @@ public final class VTDecoder: @unchecked Sendable {
       kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
     ]
     var session: VTDecompressionSession?
+    let sink = Unmanaged.passRetained(OutputSink(onFrame: onFrame))
     var callbacks = VTDecompressionOutputCallbackRecord(
       decompressionOutputCallback: vtCallback,
-      decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque()
+      decompressionOutputRefCon: sink.toOpaque()
     )
     let status = VTDecompressionSessionCreate(
       allocator: nil,
@@ -114,10 +112,12 @@ public final class VTDecoder: @unchecked Sendable {
       decompressionSessionOut: &session
     )
     guard status == noErr, let s = session else {
+      sink.release()
       throw DroidMirroringError.decoder("VTDecompressionSessionCreate status=\(status)")
     }
     VTSessionSetProperty(s, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
     self.session = s
+    self.sessionSink = sink
   }
 
   private func buildFormatDescription() throws -> CMVideoFormatDescription {
@@ -136,24 +136,18 @@ public final class VTDecoder: @unchecked Sendable {
   }
 
   private func makeHEVCFormat(vps: Data, sps: Data, pps: Data) throws -> CMVideoFormatDescription {
-    let params: [Data] = [vps, sps, pps]
-    let pointers = params.map { ($0 as NSData).bytes.assumingMemoryBound(to: UInt8.self) }
-    let sizes = params.map { $0.count }
     var format: CMVideoFormatDescription?
-    let status = pointers.withUnsafeBufferPointer { ptrBuf in
-      sizes.withUnsafeBufferPointer { sizeBuf in
-        CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-          allocator: nil,
-          parameterSetCount: params.count,
-          parameterSetPointers: ptrBuf.baseAddress!,
-          parameterSetSizes: sizeBuf.baseAddress!,
-          nalUnitHeaderLength: 4,
-          extensions: nil,
-          formatDescriptionOut: &format
-        )
-      }
+    let status = try withParameterSetPointers([vps, sps, pps]) { pointers, sizes in
+      CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+        allocator: nil,
+        parameterSetCount: pointers.count,
+        parameterSetPointers: pointers.baseAddress!,
+        parameterSetSizes: sizes.baseAddress!,
+        nalUnitHeaderLength: 4,
+        extensions: nil,
+        formatDescriptionOut: &format
+      )
     }
-    _ = params  // keep alive
     guard status == noErr, let f = format else {
       throw DroidMirroringError.decoder("HEVC format creation status=\(status)")
     }
@@ -161,67 +155,55 @@ public final class VTDecoder: @unchecked Sendable {
   }
 
   private func makeAVCFormat(sps: Data, pps: Data) throws -> CMVideoFormatDescription {
-    let params: [Data] = [sps, pps]
-    let pointers = params.map { ($0 as NSData).bytes.assumingMemoryBound(to: UInt8.self) }
-    let sizes = params.map { $0.count }
     var format: CMVideoFormatDescription?
-    let status = pointers.withUnsafeBufferPointer { ptrBuf in
-      sizes.withUnsafeBufferPointer { sizeBuf in
-        CMVideoFormatDescriptionCreateFromH264ParameterSets(
-          allocator: nil,
-          parameterSetCount: params.count,
-          parameterSetPointers: ptrBuf.baseAddress!,
-          parameterSetSizes: sizeBuf.baseAddress!,
-          nalUnitHeaderLength: 4,
-          formatDescriptionOut: &format
-        )
-      }
+    let status = try withParameterSetPointers([sps, pps]) { pointers, sizes in
+      CMVideoFormatDescriptionCreateFromH264ParameterSets(
+        allocator: nil,
+        parameterSetCount: pointers.count,
+        parameterSetPointers: pointers.baseAddress!,
+        parameterSetSizes: sizes.baseAddress!,
+        nalUnitHeaderLength: 4,
+        formatDescriptionOut: &format
+      )
     }
-    _ = params
     guard status == noErr, let f = format else {
       throw DroidMirroringError.decoder("H.264 format creation status=\(status)")
     }
     return f
   }
 
-  // MARK: sample buffer construction
-
-  private func avccPayload(from nalus: [Data]) -> Data {
-    var out = Data()
-    out.reserveCapacity(nalus.reduce(0) { $0 + 4 + $1.count })
-    for nal in nalus {
-      var len = UInt32(nal.count).bigEndian
-      withUnsafeBytes(of: &len) { out.append(contentsOf: $0) }
-      out.append(nal)
+  /// Calls `body` with pointers to the bytes of each parameter set and their sizes.
+  /// The pointers are valid only inside `body`.
+  private func withParameterSetPointers(
+    _ sets: [Data],
+    _ body: (UnsafeBufferPointer<UnsafePointer<UInt8>>, UnsafeBufferPointer<Int>) -> OSStatus
+  ) throws -> OSStatus {
+    guard sets.allSatisfy({ !$0.isEmpty }) else {
+      throw DroidMirroringError.decoder("empty parameter set")
     }
-    return out
+    func nest(_ rest: ArraySlice<Data>, _ pointers: [UnsafePointer<UInt8>]) -> OSStatus {
+      guard let first = rest.first else {
+        let sizes = sets.map(\.count)
+        return pointers.withUnsafeBufferPointer { p in
+          sizes.withUnsafeBufferPointer { s in body(p, s) }
+        }
+      }
+      return first.withUnsafeBytes { raw in
+        nest(rest.dropFirst(), pointers + [raw.baseAddress!.assumingMemoryBound(to: UInt8.self)])
+      }
+    }
+    return nest(sets[...], [])
   }
 
-  private func makeSampleBuffer(avcc: Data, pts: CMTime, format: CMVideoFormatDescription) throws -> CMSampleBuffer {
-    var blockBuffer: CMBlockBuffer?
-    let bytes = UnsafeMutableRawPointer.allocate(byteCount: avcc.count, alignment: 1)
-    avcc.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: avcc.count)
-    let status = CMBlockBufferCreateWithMemoryBlock(
-      allocator: kCFAllocatorDefault,
-      memoryBlock: bytes,
-      blockLength: avcc.count,
-      blockAllocator: kCFAllocatorDefault,   // frees `bytes` when block dies
-      customBlockSource: nil,
-      offsetToData: 0,
-      dataLength: avcc.count,
-      flags: 0,
-      blockBufferOut: &blockBuffer
-    )
-    guard status == noErr, let bb = blockBuffer else {
-      bytes.deallocate()
-      throw DroidMirroringError.decoder("CMBlockBufferCreate status=\(status)")
-    }
-    var sampleSize = avcc.count
+  // MARK: sample buffer construction
+
+  private func makeSampleBuffer(block: CMBlockBuffer, pts: CMTime, format: CMVideoFormatDescription) throws -> CMSampleBuffer {
+    var sampleSize = CMBlockBufferGetDataLength(block)
     var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
     var sampleBuffer: CMSampleBuffer?
     let s2 = CMSampleBufferCreateReady(
       allocator: kCFAllocatorDefault,
-      dataBuffer: bb,
+      dataBuffer: block,
       formatDescription: format,
       sampleCount: 1,
       sampleTimingEntryCount: 1,
@@ -236,9 +218,13 @@ public final class VTDecoder: @unchecked Sendable {
     return sb
   }
 
-  fileprivate func deliver(_ pixelBuffer: CVPixelBuffer, pts: CMTime) {
-    onFrame(pixelBuffer, pts)
-  }
+}
+
+/// Target of the VideoToolbox output callback, kept separate from `VTDecoder` so the
+/// session can hold a strong reference to it without retaining the decoder.
+private final class OutputSink: @unchecked Sendable {
+  let onFrame: VTDecoder.FrameHandler
+  init(onFrame: @escaping VTDecoder.FrameHandler) { self.onFrame = onFrame }
 }
 
 private func vtCallback(
@@ -251,6 +237,6 @@ private func vtCallback(
   presentationDuration: CMTime
 ) {
   guard status == noErr, let imageBuffer, let ref = decompressionOutputRefCon else { return }
-  let decoder = Unmanaged<VTDecoder>.fromOpaque(ref).takeUnretainedValue()
-  decoder.deliver(imageBuffer, pts: presentationTimeStamp)
+  let sink = Unmanaged<OutputSink>.fromOpaque(ref).takeUnretainedValue()
+  sink.onFrame(imageBuffer, presentationTimeStamp)
 }

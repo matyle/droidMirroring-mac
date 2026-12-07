@@ -374,6 +374,7 @@ private struct MirrorPage: View {
   @AppStorage("mirror.bitrate") private var bitrate = 4
   @AppStorage("mirror.maxFps") private var maxFps = 60
   @AppStorage("mirror.audioOutput") private var audioOutput = "mac"  // "mac" | "phone" | "none"
+  @AppStorage(DesktopMouseInput.defaultsKey) private var desktopMouseInput = DesktopMouseInput.fallback.rawValue
 
   private struct Preset: Identifiable {
     let title: LocalizedStringKey
@@ -492,6 +493,21 @@ private struct MirrorPage: View {
           audioChoice("phone", title: "Phone", symbol: "iphone")
           audioChoice("none", title: "Mute", symbol: "speaker.slash.fill")
         }
+      }
+
+      SettingsCard("Desktop mode") {
+        HStack {
+          Text("Mouse input").font(.system(size: 13))
+          Spacer()
+          Picker("Mouse input", selection: $desktopMouseInput) {
+            Text("Touch").tag(DesktopMouseInput.touch.rawValue)
+            Text("Mouse (UHID, experimental)").tag(DesktopMouseInput.uhid.rawValue)
+          }
+          .labelsHidden()
+          .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
       }
     }
   }

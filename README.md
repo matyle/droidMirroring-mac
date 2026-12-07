@@ -1,136 +1,132 @@
-# DroidMirroring for macOS
+<div align="center">
 
-Mirror your Android device screen to Mac natively. Low latency, full control.
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="112" alt="DroidMirroring icon">
 
-![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-blue)
-![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Universal](https://img.shields.io/badge/arch-Universal%20%28ARM64%20%2B%20x86__64%29-lightgrey)
-![Swift](https://img.shields.io/badge/Swift%206-F05138?logo=swift&logoColor=white)
-![Downloads](https://img.shields.io/github/downloads/matyle/droidMirroring-mac/total?color=orange&logo=github)
-![Last Release](https://img.shields.io/github/v/release/matyle/droidMirroring-mac?include_prereleases&logo=github)
+# DroidMirroring
 
-[中文版文档 →](README_zh.md)
+**Your Android phone, in a Mac window.**
+Native, low-latency mirroring and full keyboard & mouse control for Android, the way iPhone Mirroring feels on a Mac.
 
----
+[![Latest release](https://img.shields.io/github/v/release/matyle/droidMirroring-mac?include_prereleases&logo=github&label=release)](https://github.com/matyle/droidMirroring-mac/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/matyle/droidMirroring-mac/total?color=orange&logo=github)](https://github.com/matyle/droidMirroring-mac/releases)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue?logo=apple)
+![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-lightgrey)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" width="48%" alt="Waiting for device">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="48%" alt="Mirror mode">
-</p>
+[**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest) ·
+[Website](https://droidmirroring.pages.dev/) ·
+[中文文档](README_zh.md)
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" width="48%" alt="Desktop mode">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" width="48%" alt="Settings">
-</p>
+<br>
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" width="48%" alt="File manager">
-</p>
+<img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="88%" alt="An Android phone mirrored in a DroidMirroring window on macOS">
 
----
+</div>
 
 ## Features
 
-- 📱 **Real-time Mirroring** — H.265 via VideoToolbox, Metal rendering, sub-80ms latency
-- 🖥️ **Desktop Mode** — Samsung DeX, Android 14+ freeform virtual display
-- 📁 **File Manager** — ADB sync with drag-drop, APK install, image thumbnails
-- ⌨️ **Keyboard & Mouse** — Full input support with two-way clipboard sync
-- 📡 **USB & Wi-Fi** — Plug-and-go or Android 11+ wireless pairing
-- 🎬 **Screen Recording** — Record device screen to mp4
-- 🔀 **Universal Binary** — Native on Apple Silicon & Intel
+| | |
+|---|---|
+| 📱 **Real-time mirroring** | H.265 / H.264 decoded by VideoToolbox, rendered with Metal, under 80 ms latency over USB |
+| 🖥️ **Desktop mode** | Samsung DeX and the Android 14+ freeform desktop on a virtual display |
+| ⌨️ **Keyboard & mouse** | Type, click, scroll and swipe with trackpad gestures; two-way clipboard sync |
+| 📁 **File manager** | Browse device storage, drag and drop files both ways, install APKs, image thumbnails |
+| 📡 **USB & Wi-Fi** | Plug in and go, or pair wirelessly on Android 11+ |
+| 🎬 **Recording & screenshots** | Save the device screen to MP4 or PNG |
+| 🔀 **Universal binary** | Runs natively on Apple Silicon and Intel Macs |
 
-## Download
+## Screenshots
 
-| Version | Architecture | Download |
-|---------|-------------|----------|
-| Latest | **Universal** (ARM64 + x86_64) | [📦 DroidMirroring-universal.dmg](https://github.com/matyle/droidMirroring-mac/releases/latest) |
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" alt="Desktop mode"><p align="center"><sub><b>Desktop mode</b>: Android's desktop on your Mac</sub></p></td>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" alt="File manager"><p align="center"><sub><b>File manager</b>: drag and drop, APK install</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" alt="Waiting for a device"><p align="center"><sub><b>Connect</b>: USB or Wi-Fi pairing</sub></p></td>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" alt="Settings"><p align="center"><sub><b>Settings</b>: codec, bitrate, audio output, clipboard</sub></p></td>
+  </tr>
+</table>
 
-> Requires macOS 15.0 (Sequoia) or later.
+## Install
 
-## First Launch
+1. Download **DroidMirroring-universal.dmg** from [Releases](https://github.com/matyle/droidMirroring-mac/releases/latest) and drag the app to **Applications**. Requires **macOS 15 (Sequoia)** or later.
+2. The app is not notarized, so macOS blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
-> ⚠️ **Important:** Since the app is not notarized, macOS will block it on first launch. You need to manually allow it:
->
-> 1. Double-click the app — you'll see a warning that it cannot be opened
-> 2. Open **System Settings → Privacy & Security**
-> 3. Scroll down and click **"Open Anyway"**
-> 4. Confirm in the dialog
+<details>
+<summary>Show the two macOS dialogs</summary>
 
 ![Security warning](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.14.50.92qsw7j4ek.webp)
-
 ![Open Anyway](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.15.07.3nsads3z0u.webp)
 
-## Quick Start
+</details>
 
-### USB Connection
+## Connect your phone
 
-1. **Enable USB Debugging** on your Android device:
-   - Settings → About phone → Tap "Build number" 7 times
-   - Settings → Developer options → Enable "USB debugging"
-2. Connect via USB cable
-3. Tap "Allow" on the device when prompted
+**USB**
+1. On the phone: **Settings → About phone**, tap **Build number** 7 times.
+2. **Settings → Developer options**, turn on **USB debugging**.
+3. Plug in the cable and tap **Allow** on the phone.
 
-### Wi-Fi Pairing
-
-1. Click **"Pair over Wi-Fi"** on the main screen
-2. Follow the pairing code prompt
-3. Ensure both devices are on the same network
+**Wi-Fi (Android 11+)**
+1. Turn on **Wireless debugging** in Developer options. The phone and Mac must be on the same network.
+2. Click **Pair over Wi-Fi** in DroidMirroring and enter the pairing code shown on the phone.
 
 ## FAQ
 
 <details>
-<summary><b>Device not detected?</b></summary>
+<summary><b>Mirroring works but clicks and typing do nothing (Xiaomi / Redmi / POCO)</b></summary>
 
-- Make sure USB debugging is enabled
-- Try a different USB cable
-- Run `adb devices` in Terminal to verify connection
+Also turn on **USB debugging (Security settings)** in Developer options. Without it, Android lets ADB read the screen but not inject input. This applies to USB and Wi-Fi alike; reconnect after enabling it.
 </details>
 
 <details>
-<summary><b>Mirroring is laggy?</b></summary>
+<summary><b>The device is not detected</b></summary>
 
-- Use USB connection instead of Wi-Fi
-- Lower the device screen resolution
+- Check that USB debugging is on and you tapped **Allow** on the phone.
+- Try another cable or port; charge-only cables carry no data.
+- Run `adb devices` in Terminal to see whether macOS sees the phone.
 </details>
 
 <details>
-<summary><b>Can't control device (mouse/keyboard not working)?</b></summary>
+<summary><b>The phone connects but mirroring fails</b></summary>
 
-- **Xiaomi/Redmi/POCO users:** You must enable **"USB debugging (Security settings)"** in Developer Options, in addition to regular "USB debugging". This permission allows ADB to simulate touch and keyboard input. Without it, mirroring works but you cannot click or type.
-- This applies to both USB and Wi-Fi connections.
-- After enabling, reconnect the device and try again.
+Some devices have no H.265 encoder. Set **Settings → Video → Codec → H.264** and try again. If it still fails, open an [issue](https://github.com/matyle/droidMirroring-mac/issues/new/choose) and paste the error text from the alert.
 </details>
 
-## Building from Source
+<details>
+<summary><b>Mirroring is laggy</b></summary>
+
+Use USB instead of Wi-Fi, or lower the bitrate / FPS in Settings.
+</details>
+
+More in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+## Build from source
 
 ```sh
 brew install xcodegen
-./scripts/bootstrap.sh          # fetch scrcpy-server.jar + adb, resolve SPM
+./scripts/bootstrap.sh   # fetches scrcpy-server + adb (sha256-verified), resolves SwiftPM
 xcodegen generate
-open DroidMirroring.xcodeproj
+open DroidMirroring.xcodeproj   # then ⌘R
 ```
 
-Hit ⌘R in Xcode. Full instructions: [docs/BUILDING.md](docs/BUILDING.md).
+Run the package tests with `swift test` inside any `Packages/<name>` directory. Details: [docs/BUILDING.md](docs/BUILDING.md) · architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Attribution
+## Credits
 
-This project uses the following open source software:
+DroidMirroring is built on:
 
-- [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile — Apache License 2.0
-- [adb (Android Debug Bridge)](https://developer.android.com/tools/adb) by Google — Apache License 2.0
-
-scrcpy-server.jar is bundled under the terms of the Apache License 2.0.
+- [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile (Apache-2.0). `scrcpy-server` is bundled unmodified.
+- [adb](https://developer.android.com/tools/adb) from Android platform-tools by Google (Apache-2.0).
 
 ## License
 
-Apache-2.0 License — see [LICENSE](LICENSE)
+[Apache-2.0](LICENSE)
 
 ## Support
 
-- Bug reports & feedback: [Issues](https://github.com/matyle/droidMirroring-mac/issues)
-- Follow on X: [@tan_maty](https://x.com/tan_maty)
-- Community: [linux.do](https://linux.do)
-
-## ⭐ Star History
+- Bugs & feature requests: [Issues](https://github.com/matyle/droidMirroring-mac/issues)
+- X: [@tan_maty](https://x.com/tan_maty) · Community: [linux.do](https://linux.do)
 
 [![Star History Chart](https://api.star-history.com/svg?repos=matyle/droidMirroring-mac&type=Date)](https://star-history.com/#matyle/droidMirroring-mac&Date)

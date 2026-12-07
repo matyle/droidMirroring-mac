@@ -1,13 +1,14 @@
 import Foundation
 import SharedModels
 
+/// Wire ids from scrcpy-server 3.1 `ControlMessage.TYPE_*` (unchanged through 3.3.4).
 public enum ControlMessageType: UInt8, Sendable {
   case injectKeycode = 0; case injectText = 1; case injectTouchEvent = 2
   case injectScrollEvent = 3; case backOrScreenOn = 4; case expandNotificationPanel = 5
   case expandSettingsPanel = 6; case collapsePanels = 7; case getClipboard = 8
   case setClipboard = 9; case setScreenPowerMode = 10; case rotateDevice = 11
-  case uhidCreate = 12; case uhidInput = 13; case openHardKeyboardSettings = 14
-  case startApp = 15; case resetVideo = 16
+  case uhidCreate = 12; case uhidInput = 13; case uhidDestroy = 14
+  case openHardKeyboardSettings = 15; case startApp = 16; case resetVideo = 17
 }
 
 public enum KeyEventAction: UInt8, Sendable { case down = 0; case up = 1 }
@@ -45,8 +46,8 @@ public extension ControlMessage {
   /// scrcpy wire format: [id:2][size:2][data:size] — size field prevents TCP
   /// buffer merge from corrupting multi-message reads on the server side
   static func uhidInput(id: UInt16, data: Data) -> ControlMessage { var p = Data(); p.appendBE(UInt16: id); p.appendBE(UInt16: UInt16(data.count)); p.append(data); return ControlMessage(type: .uhidInput, payload: p) }
-  /// UHID device cleaned up when control socket closes — no explicit destroy message in scrcpy protocol
-  static func uhidDestroy(id: UInt16) -> ControlMessage { ControlMessage(type: .uhidCreate, payload: Data()) }
+  /// scrcpy wire format: [id:2]. The server also closes every UHID device when the control socket ends.
+  static func uhidDestroy(id: UInt16) -> ControlMessage { var p = Data(); p.appendBE(UInt16: id); return ControlMessage(type: .uhidDestroy, payload: p) }
 }
 
 private extension Data {
