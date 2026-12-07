@@ -1,120 +1,130 @@
-# DroidMirroring for macOS
+<div align="center">
 
-将 Android 设备屏幕镜像到 Mac 上的原生应用。低延迟，全控制。
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="112" alt="DroidMirroring 图标">
 
-![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-blue)
-![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Universal](https://img.shields.io/badge/arch-通用二进制%20%28ARM64%20%2B%20x86__64%29-lightgrey)
-![Swift](https://img.shields.io/badge/Swift%206-F05138?logo=swift&logoColor=white)
-![Downloads](https://img.shields.io/github/downloads/matyle/droidMirroring-mac/total?color=orange&logo=github)
-![Last Release](https://img.shields.io/github/v/release/matyle/droidMirroring-mac?include_prereleases&logo=github)
+# DroidMirroring
 
-[English README →](README.md)
+**把你的 Android 手机装进 Mac 的一个窗口里。**
+原生、低延迟的 Android 屏幕镜像，键盘鼠标完整操控 —— 像 Mac 上的 iPhone 镜像一样顺手。
 
----
+[![Latest release](https://img.shields.io/github/v/release/matyle/droidMirroring-mac?include_prereleases&logo=github&label=release)](https://github.com/matyle/droidMirroring-mac/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/matyle/droidMirroring-mac/total?color=orange&logo=github)](https://github.com/matyle/droidMirroring-mac/releases)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue?logo=apple)
+![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-通用二进制-lightgrey)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" width="48%" alt="等待设备">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="48%" alt="镜像模式">
-</p>
+[**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest) ·
+[官网](https://droidmirroring.pages.dev/) ·
+[English](README.md)
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" width="48%" alt="桌面模式">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" width="48%" alt="设置">
-</p>
+<br>
 
-<p align="center">
-  <img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" width="48%" alt="文件管理">
-</p>
+<img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="88%" alt="在 macOS 上用 DroidMirroring 窗口镜像 Android 手机">
 
----
+</div>
 
-## 功能特性
+## 功能
 
-- 📱 **实时镜像** — 通过 scrcpy 实现低延迟屏幕镜像
-- 🖥️ **桌面模式** — 在 Mac 上运行 Android 桌面（需 Android 14+）
-- 📁 **文件管理** — 通过 ADB 浏览和传输文件
-- ⌨️ **键盘鼠标** — 完整的 Mac 输入支持
-- 📡 **USB 和 Wi-Fi** — 有线或无线连接
-- 🎬 **屏幕录制** — 直接录制设备屏幕
-- 🔀 **通用二进制** — 原生支持 Apple Silicon 和 Intel Mac
+| | |
+|---|---|
+| 📱 **实时镜像** | H.265 / H.264 由 VideoToolbox 硬解、Metal 渲染，USB 下延迟低于 80 ms |
+| 🖥️ **桌面模式** | 在虚拟显示器上运行 Samsung DeX 和 Android 14+ 自由窗口桌面 |
+| ⌨️ **键盘鼠标** | 打字、点击、滚动，触控板手势滑动；剪贴板双向同步 |
+| 📁 **文件管理** | 浏览设备存储，双向拖放文件，安装 APK，图片缩略图 |
+| 📡 **USB 与 Wi-Fi** | 插线即用，或在 Android 11+ 上无线配对 |
+| 🎬 **录屏与截图** | 把设备画面存成 MP4 或 PNG |
+| 🔀 **通用二进制** | 原生支持 Apple Silicon 和 Intel Mac |
 
-## 下载
+## 截图
 
-| 版本 | 架构 | 下载 |
-|------|------|------|
-| 最新 | **通用** (ARM64 + x86_64) | [📦 DroidMirroring-universal.dmg](https://github.com/matyle/droidMirroring-mac/releases/latest) |
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" alt="桌面模式"><p align="center"><sub><b>桌面模式</b>：在 Mac 上用 Android 桌面</sub></p></td>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" alt="文件管理"><p align="center"><sub><b>文件管理</b>：拖放传输、安装 APK</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" alt="等待设备"><p align="center"><sub><b>连接</b>：USB 或 Wi-Fi 配对</sub></p></td>
+    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" alt="设置"><p align="center"><sub><b>设置</b>：编解码器、码率、音频输出、剪贴板</sub></p></td>
+  </tr>
+</table>
 
-> 需要 macOS 15.0 (Sequoia) 或更高版本。
+## 安装
 
-## 首次运行
+1. 从 [Releases](https://github.com/matyle/droidMirroring-mac/releases/latest) 下载 **DroidMirroring-universal.dmg**，把应用拖进 **应用程序**。需要 **macOS 15 (Sequoia)** 或更高版本。
+2. 应用未经公证，macOS 会拦截首次打开。先双击打开一次，再到 **系统设置 → 隐私与安全性**，点 **仍要打开**。
 
-> ⚠️ **重要提示：** 由于应用未公证，macOS 会在首次打开时拦截。你需要手动允许：
->
-> 1. 双击应用 — 会看到无法打开的警告
-> 2. 打开 **系统设置 → 隐私与安全性**
-> 3. 向下滚动，点击 **"仍要打开"**
-> 4. 在弹出对话框中确认
+<details>
+<summary>查看这两个系统对话框</summary>
 
 ![安全警告](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.14.50.92qsw7j4ek.webp)
-
 ![仍要打开](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.15.07.3nsads3z0u.webp)
 
-## 快速开始
+</details>
 
-### USB 连接
+## 连接手机
 
-1. 在 Android 设备上开启 **USB 调试**：
-   - 设置 → 关于手机 → 连续点击"版本号"7次
-   - 设置 → 开发者选项 → 开启"USB调试"
-2. 使用 USB 线连接 Mac
-3. 在 Android 上点击"允许"授权
+**USB**
+1. 手机上：**设置 → 关于手机**，连续点 **版本号** 7 次。
+2. **设置 → 开发者选项**，打开 **USB 调试**。
+3. 插上数据线，在手机上点 **允许**。
 
-### Wi-Fi 无线配对
-
-1. 点击主界面 **"Pair over Wi-Fi"** 按钮
-2. 按照提示输入配对码
-3. 确保 Mac 和 Android 在同一网络
+**Wi-Fi（Android 11+）**
+1. 在开发者选项里打开 **无线调试**。手机和 Mac 要在同一网络。
+2. 在 DroidMirroring 里点 **Pair over Wi-Fi**，输入手机上显示的配对码。
 
 ## 常见问题
 
 <details>
-<summary><b>检测不到设备？</b></summary>
+<summary><b>能看到画面但点击、打字没反应（小米 / 红米 / POCO）</b></summary>
 
-- 确认 USB 调试已开启
-- 尝试更换 USB 数据线
-- 在终端运行 `adb devices` 检查连接状态
+在开发者选项里额外打开 **USB 调试（安全设置）**。不开的话，Android 只允许 ADB 读屏幕、不允许模拟输入。有线和无线都需要；打开后重新连接设备。
 </details>
 
 <details>
-<summary><b>镜像画面卡顿？</b></summary>
+<summary><b>检测不到设备</b></summary>
 
-- 无线连接时尝试改用 USB 连接
-- 降低设备屏幕分辨率
+- 确认已开启 USB 调试，并在手机上点了 **允许**。
+- 换一根线或换个接口；只能充电的线不传数据。
+- 在终端运行 `adb devices`，看 macOS 能否识别手机。
 </details>
 
 <details>
-<summary><b>无法操控手机（鼠标/键盘无效）？</b></summary>
+<summary><b>能连上但投屏失败</b></summary>
 
-- **小米/红米/POCO 用户：** 必须在开发者选项中开启 **"USB 调试（安全设置）"**，除了普通的"USB 调试"外。这个权限允许 ADB 模拟点击和键盘输入。不开启的话，镜像可以正常显示但无法点击和打字。
-- 有线和无线连接都需要开启此项。
-- 开启后重新连接设备再试。
+有些设备没有 H.265 编码器。把 **设置 → 视频 → 编解码器** 改成 **H.264** 再试。仍然失败的话，请提 [issue](https://github.com/matyle/droidMirroring-mac/issues/new/choose) 并贴上弹窗里的报错原文。
 </details>
+
+<details>
+<summary><b>画面卡顿</b></summary>
+
+改用 USB 连接，或在设置里调低码率 / 帧率。
+</details>
+
+更多见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。
+
+## 从源码构建
+
+```sh
+brew install xcodegen
+./scripts/bootstrap.sh   # 拉取 scrcpy-server 与 adb（校验 sha256），解析 SwiftPM 依赖
+xcodegen generate
+open DroidMirroring.xcodeproj   # 然后 ⌘R
+```
+
+在任一 `Packages/<name>` 目录下运行 `swift test` 跑单元测试。详见 [docs/BUILDING.md](docs/BUILDING.md) · 架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 贡献：[CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 致谢
 
-本项目使用了以下开源软件：
+DroidMirroring 基于：
 
-- [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile — Apache License 2.0
-- [adb (Android Debug Bridge)](https://developer.android.com/tools/adb) by Google — Apache License 2.0
-
-scrcpy-server.jar 基于 Apache License 2.0 协议分发。
+- Genymobile 的 [scrcpy](https://github.com/Genymobile/scrcpy)（Apache-2.0），`scrcpy-server` 原样打包。
+- Google Android platform-tools 中的 [adb](https://developer.android.com/tools/adb)（Apache-2.0）。
 
 ## 许可证
 
-Apache-2.0 License — 详见 [LICENSE](LICENSE)
+[Apache-2.0](LICENSE)
 
 ## 支持
 
-- 问题反馈 & 建议：[Issues](https://github.com/matyle/droidMirroring-mac/issues)
-- 在 X 上关注：[@tan_maty](https://x.com/tan_maty)
+- 问题反馈与建议：[Issues](https://github.com/matyle/droidMirroring-mac/issues)
+- X：[@tan_maty](https://x.com/tan_maty) · 社区：[linux.do](https://linux.do)

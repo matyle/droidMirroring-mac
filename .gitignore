@@ -24,6 +24,9 @@ Package.resolved
 App/Resources/platform-tools/
 App/Resources/.adb.sha
 
+# Release artifacts live on GitHub Releases, not in git
+*.dmg
+
 # Signing
 *.entitlements.local
 *.provisionprofile
