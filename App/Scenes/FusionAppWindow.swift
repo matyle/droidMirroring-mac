@@ -30,8 +30,6 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     let renderer = try MetalFrameRenderer()
     self.renderer = renderer
     let eventView = MirrorEventView(layer: renderer.layer)
-    // Freeform windows are dragged and resized, not flung.
-    eventView.flingExtrapolation = false
     self.eventView = eventView
     self.appLabel = appLabel
 
