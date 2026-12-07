@@ -385,7 +385,9 @@ final class SessionCoordinator: ObservableObject {
         serial: device.id,
         size: display.size,
         dpi: display.dpi,
-        videoCodec: UserDefaults.standard.string(forKey: "mirror.codec") ?? "h265",
+        // Always H.265, whatever the Mirror codec setting: at desktop sizes the Mac decodes
+        // H.264 at ~100 ms a frame and falls behind, while H.265 takes ~5 ms.
+        videoCodec: "h265",
         videoBitRate: Self.desktopVideoBitRate,
         frameSink: { pixelBuffer, _ in
           renderer.render(pixelBuffer: pixelBuffer)
