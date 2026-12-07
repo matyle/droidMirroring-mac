@@ -42,6 +42,7 @@ private struct MirrorSettings: View {
   @AppStorage("mirror.autoScreenOff") private var autoScreenOff = true
   @AppStorage("mirror.clipboardSync") private var clipboardSync = true
   @AppStorage("mirror.audioOutput") private var audioOutput = "mac"  // "mac" | "phone" | "none"
+  @AppStorage(DesktopMouseInput.defaultsKey) private var desktopMouseInput = DesktopMouseInput.fallback.rawValue
 
   var body: some View {
     Form {
@@ -76,6 +77,12 @@ private struct MirrorSettings: View {
         Text("Keeps the phone display dark while you work on the Mac. The toolbar 🌙 button toggles it manually any time.")
           .font(.caption)
           .foregroundStyle(.secondary)
+      }
+      Section("Desktop mode") {
+        Picker("Mouse input", selection: $desktopMouseInput) {
+          Text("Touch").tag(DesktopMouseInput.touch.rawValue)
+          Text("Mouse (UHID, experimental)").tag(DesktopMouseInput.uhid.rawValue)
+        }
       }
       Section("Clipboard") {
         Toggle("Sync clipboard with device", isOn: $clipboardSync)

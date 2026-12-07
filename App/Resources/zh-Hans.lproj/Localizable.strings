@@ -174,3 +174,9 @@
 "Pin Window" = "窗口置顶";
 "Unpin Window" = "取消置顶";
 "Exit Desktop Mode" = "退出桌面模式";
+"Desktop mode" = "桌面模式";
+"Mouse input" = "鼠标输入";
+"Touch" = "触摸";
+"Mouse (UHID, experimental)" = "鼠标（UHID，实验性）";
+"Mouse captured · press left ⌘ or ⌥ to release" = "鼠标已锁定 · 按左 ⌘ 或 ⌥ 释放";
+"Click inside to control with the mouse" = "点击画面即可用鼠标操作";

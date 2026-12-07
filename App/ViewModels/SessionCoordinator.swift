@@ -278,6 +278,11 @@ final class SessionCoordinator: ObservableObject {
       }
 
       let controller = try FusionAppWindowController(appLabel: "Desktop — \(device.model.isEmpty ? device.id : device.model)")
+      controller.onClose = { [weak self] in
+        Task { @MainActor in
+          await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: pseudoApp.packageName)
+        }
+      }
       fusionWindows[key] = controller
       controller.showWindow(nil)
 
@@ -293,16 +298,6 @@ final class SessionCoordinator: ObservableObject {
         }
       )
       await controller.attach(session)
-
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.willCloseNotification,
-        object: controller.window,
-        queue: .main
-      ) { [weak self] _ in
-        Task { @MainActor in
-          await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: pseudoApp.packageName)
-        }
-      }
     } catch {
       NSAlert(error: error).runModal()
       fusionWindows[key]?.close()
@@ -328,6 +323,11 @@ final class SessionCoordinator: ObservableObject {
       }
 
       let controller = try FusionAppWindowController(appLabel: app.label)
+      controller.onClose = { [weak self] in
+        Task { @MainActor in
+          await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: app.packageName)
+        }
+      }
       fusionWindows[key] = controller
       controller.showWindow(nil)
 
@@ -344,16 +344,6 @@ final class SessionCoordinator: ObservableObject {
         }
       )
       await controller.attach(session)
-
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.willCloseNotification,
-        object: controller.window,
-        queue: .main
-      ) { [weak self] _ in
-        Task { @MainActor in
-          await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: app.packageName)
-        }
-      }
     } catch {
       NSAlert(error: error).runModal()
       fusionWindows[key]?.close()
