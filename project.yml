@@ -65,6 +65,8 @@ targets:
     info:
       path: App/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: "Droid Mirroring"
         LSApplicationCategoryType: public.app-category.productivity
         NSHighResolutionCapable: true
@@ -123,6 +125,8 @@ targets:
     info:
       path: Helpers/ScreenMirroring/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: "Screen Mirroring — Droid Mirroring"
         LSUIElement: true
     dependencies:
@@ -138,6 +142,8 @@ targets:
     info:
       path: Helpers/FusionMode/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: "Fusion Mode — Droid Mirroring"
         LSUIElement: true
     dependencies:
@@ -153,6 +159,8 @@ targets:
     info:
       path: Helpers/ContinueOn/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: "Continue On — Droid Mirroring"
         LSUIElement: true
 
@@ -167,6 +175,8 @@ targets:
     info:
       path: Extensions/FileProviderExt/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
@@ -190,6 +200,8 @@ targets:
     info:
       path: Extensions/ThumbnailExt/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.quicklook.thumbnail
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ThumbnailProvider
