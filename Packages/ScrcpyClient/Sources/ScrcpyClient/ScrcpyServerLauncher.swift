@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "com.droidmirroring.app", category: "scrcpy"
 /// scrcpy-server protocol version this client targets.
 /// Must match the bundled `scrcpy-server-v<X>.jar` in App/Resources/.
 public enum ScrcpyServerVersion {
-  public static let current = "3.1"
+  public static let current = "3.3.4"
 }
 
 public struct ScrcpyOptions: Sendable {
@@ -26,6 +26,9 @@ public struct ScrcpyOptions: Sendable {
   /// Device `screen_off_timeout` (ms) for the session's lifetime; the server's
   /// cleanup process restores the previous value when the session ends. nil = untouched.
   public var screenOffTimeoutMs: Int?
+  /// Where the on-screen keyboard and IME candidates of `displayId` / `newDisplay` appear:
+  /// "local" (on that display), "fallback" (the phone's main screen), "hide". nil = untouched.
+  public var displayImePolicy: String?
 
   public init(
     videoBitRate: Int = 4_000_000,
@@ -38,7 +41,8 @@ public struct ScrcpyOptions: Sendable {
     maxSize: Int = 0,
     displayId: Int = 0,
     newDisplay: String? = nil,
-    screenOffTimeoutMs: Int? = nil
+    screenOffTimeoutMs: Int? = nil,
+    displayImePolicy: String? = nil
   ) {
     self.videoBitRate = videoBitRate
     self.maxFps = maxFps
@@ -51,6 +55,7 @@ public struct ScrcpyOptions: Sendable {
     self.displayId = displayId
     self.newDisplay = newDisplay
     self.screenOffTimeoutMs = screenOffTimeoutMs
+    self.displayImePolicy = displayImePolicy
   }
 
   func serverArgs(scid: String) -> [String] {
@@ -72,6 +77,7 @@ public struct ScrcpyOptions: Sendable {
     if maxSize > 0 { args.append("max_size=\(maxSize)") }
     if let nd = newDisplay { args.append("new_display=\(nd)") }
     if let ms = screenOffTimeoutMs { args.append("screen_off_timeout=\(ms)") }
+    if let policy = displayImePolicy { args.append("display_ime_policy=\(policy)") }
     return args
   }
 }
@@ -288,7 +294,7 @@ public actor ScrcpyServerLauncher {
       .trimmingCharacters(in: CharacterSet(charactersIn: "\0")) ?? ""
     let codecId = try await readUInt32(conn)
     // Codec id 0 / 1 means the server disabled the stream instead of sending a header:
-    // https://github.com/Genymobile/scrcpy/blob/v3.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+    // https://github.com/Genymobile/scrcpy/blob/v3.3.4/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
     if codecId == 0 || codecId == 1 {
       throw DroidMirroringError.scrcpyProtocol("scrcpy-server disabled the video stream (code \(codecId))")
     }

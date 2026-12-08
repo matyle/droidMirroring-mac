@@ -100,7 +100,10 @@ public actor FusionLauncher {
       videoCodec: videoCodec,
       audioEnabled: false,
       controlEnabled: true,
-      newDisplay: "\(w)x\(h)/\(dpi)"
+      newDisplay: "\(w)x\(h)/\(dpi)",
+      // No phone keyboard on this display: the Mac's input method composes the text
+      // (MirrorEventView), which reaches the app as hardware keys or a paste.
+      displayImePolicy: "hide"
     )
 
     let launcher = ScrcpyServerLauncher(adb: adb, serial: serial, resources: scrcpyResources)

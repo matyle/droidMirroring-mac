@@ -12,8 +12,8 @@ enum DesktopMouseInput: String {
   case uhid
 
   static let defaultsKey = "desktop.mouseInput"
-  /// Touch by default: scrcpy-server 3.1 does not tie a UHID device to its virtual display
-  /// (upstream added that in 3.3, Android 15+ only), so the HID pointer lands on the phone's main screen.
+  /// Touch by default: scrcpy-server ties a UHID device to its virtual display only on
+  /// Android 15+, so on older phones the HID pointer lands on the phone's main screen.
   static let fallback = DesktopMouseInput.touch
 
   static var current: DesktopMouseInput {

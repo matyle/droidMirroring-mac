@@ -530,7 +530,49 @@ final class SessionCoordinator: ObservableObject {
     await noteUsbLockSetting(serial: device.id)
     try await controller.session.start(launcher: launcher, options: options)
     await controller.bindControl()
+    await hideOnScreenKeyboardWhileMirroring(serial: device.id)
   }
+
+  // MARK: on-screen keyboard
+
+  /// The mirror's virtual keyboard counts as a physical keyboard, which hides the on-screen
+  /// one only while `show_ime_with_hard_keyboard` is 0. Holds it at 0; a watcher on the phone
+  /// restores the phone's value 10 s after the last scrcpy-server exits, even if the Mac is gone.
+  private func hideOnScreenKeyboardWhileMirroring(serial: String) async {
+    do {
+      _ = try await adb.shell(Self.holdOnScreenKeyboardHiddenScript, serial: serial)
+    } catch {
+      log.error("on-screen keyboard left as is on \(serial): \(error)")
+    }
+  }
+
+  /// While the saved-value file exists it holds the value to restore (it survives a reboot).
+  /// `[.]` keeps pgrep from matching its own command line; the closing wait lets the watcher
+  /// `setsid` before adbd kills the script's process group.
+  private static let holdOnScreenKeyboardHiddenScript = """
+    f=/data/local/tmp/droidmirroring-show-ime-with-hard-keyboard
+    w=$f.watcher
+    if [ ! -e $f ]; then
+      v=$(settings get secure show_ime_with_hard_keyboard)
+      if [ "$v" = 0 ] || [ "$v" = null ]; then exit 0; fi
+      echo "$v" > $f
+    fi
+    settings put secure show_ime_with_hard_keyboard 0
+    if [ -s $w ] && kill -0 "$(cat $w)" 2>/dev/null; then exit 0; fi
+    rm -f $w
+    setsid nohup sh -c '
+      echo $$ > '$w'
+      idle=0
+      while [ $idle -lt 5 ]; do
+        sleep 2
+        if pgrep -f "genymobile[.]scrcpy[.]Server" > /dev/null; then idle=0; else idle=$((idle + 1)); fi
+      done
+      settings put secure show_ime_with_hard_keyboard "$(cat '$f')"
+      rm -f '$f' '$w'
+    ' < /dev/null > /dev/null 2>&1 &
+    i=0
+    while [ ! -s $w ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    """
 
   // MARK: keep awake
 

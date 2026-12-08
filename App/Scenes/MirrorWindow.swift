@@ -53,6 +53,9 @@ final class MirrorWindowController: NSWindowController {
   private var chromeHideTimer: Timer?
   private var mouseMonitor: Any?
   private var uhidKeyboard: UHIDKeyboardManager?
+  /// One ordered path to the control socket: a Task per message could deliver a key-up
+  /// before its key-down, or a paste shortcut before the clipboard text it pastes.
+  private var controlQueue: AsyncStream<ControlMessage>.Continuation?
   private static let bezelInset: CGFloat = 8
   private static let bezelCornerRadius: CGFloat = 34
   private static let innerCornerRadius: CGFloat = 26
@@ -193,6 +196,7 @@ final class MirrorWindowController: NSWindowController {
 
   override func close() {
     uhidKeyboard?.destroy(); uhidKeyboard = nil
+    controlQueue?.finish(); controlQueue = nil
     screenStatePoller?.invalidate()
     screenStatePoller = nil
     if let monitor = mouseMonitor {
@@ -241,12 +245,15 @@ final class MirrorWindowController: NSWindowController {
     // simultaneously, which is the dominant heat source.
     let autoScreenOff = defaults.object(forKey: "mirror.autoScreenOff") as? Bool ?? true
 
+    let (messages, queue) = AsyncStream.makeStream(of: ControlMessage.self)
+    Task { for await msg in messages { try? await writer.send(msg) } }
+
     await MainActor.run {
       self.isClipboardSyncing = clipboardOn
       self.autoScreenOffEnabled = autoScreenOff
-      self.eventView.controlSink = { msg in
-        Task { try? await writer.send(msg) }
-      }
+      self.controlQueue?.finish()
+      self.controlQueue = queue
+      self.eventView.controlSink = { queue.yield($0) }
       self.eventView.wakeIfAsleep = { [weak self] in self?.wakeIfAsleep() ?? false }
       if let reader {
         let bridge = ClipboardBridge(writer: writer, reader: reader)
@@ -293,7 +300,7 @@ final class MirrorWindowController: NSWindowController {
 
     // UHID keyboard — create after control channel is fully settled
     try? await Task.sleep(nanoseconds: 300_000_000)
-    let km = UHIDKeyboardManager { [weak writer] msg in Task { try? await writer?.send(msg) } }
+    let km = UHIDKeyboardManager { queue.yield($0) }
     await MainActor.run { self.uhidKeyboard = km; self.eventView.uhidKeyboard = km; km.create() }
   }
 

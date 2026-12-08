@@ -57,6 +57,19 @@ enum HIDKeyboard {
     switch a { case 0x61...0x7A: return a - 0x61 + 0x04; case 0x41...0x5A: return a - 0x41 + 0x04; case 0x31...0x39: return a - 0x31 + 0x1E; case 0x30: return 0x27; case 0x20: return 0x2C; case 0x0A, 0x0D: return 0x28; case 0x09: return 0x2B; case 0x2D: return 0x2D; case 0x3D: return 0x2E; case 0x5B: return 0x2F; case 0x5D: return 0x30; case 0x5C: return 0x31; case 0x3B: return 0x33; case 0x27: return 0x34; case 0x60: return 0x35; case 0x2C: return 0x36; case 0x2E: return 0x37; case 0x2F: return 0x38; default: return nil }
   }
 
+  /// HID usage plus whether Shift is needed, for printable ASCII on a US layout.
+  static func hidStroke(ascii char: Character) -> (keycode: UInt8, shift: Bool)? {
+    if let k = hidKeycode(ascii: char) {
+      return (k, char.isUppercase)
+    }
+    let shifted: [Character: Character] = [
+      "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+      "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\", ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/", "~": "`",
+    ]
+    guard let base = shifted[char], let k = hidKeycode(ascii: base) else { return nil }
+    return (k, true)
+  }
+
   static func makeReport(modifiers: UInt8, keycodes: [UInt8]) -> Data { var r = Data(count: 8); r[0] = modifiers; for i in 0..<min(keycodes.count, 6) { r[2 + i] = keycodes[i] }; return r }
 }
 
@@ -79,6 +92,25 @@ final class UHIDKeyboardManager {
   func sendKey(_ keycode: UInt8) {
     var r = Data(count: 8); r[0] = activeModifiers; r[2] = keycode; sink(ControlMessage.uhidInput(id: deviceId, data: r)); r[2] = 0; sink(ControlMessage.uhidInput(id: deviceId, data: r))
   }
+
+  /// Taps one key with exactly `modifiers` held (HID bits: 0x01 Ctrl, 0x02 Shift), then
+  /// restores the modifiers the user is actually holding.
+  func tap(_ keycode: UInt8, modifiers: UInt8) {
+    sink(ControlMessage.uhidInput(id: deviceId, data: HIDKeyboard.makeReport(modifiers: modifiers, keycodes: [keycode])))
+    sink(ControlMessage.uhidInput(id: deviceId, data: HIDKeyboard.makeReport(modifiers: modifiers, keycodes: [])))
+    flush()
+  }
+
+  /// Types `text` key by key; returns false (typing nothing) if any character has no key.
+  func type(_ text: String) -> Bool {
+    let strokes = text.map(HIDKeyboard.hidStroke(ascii:))
+    guard !strokes.contains(where: { $0 == nil }) else { return false }
+    for case let (keycode, shift)? in strokes { tap(keycode, modifiers: shift ? 0x02 : 0) }
+    return true
+  }
+
+  /// Ctrl+V, the paste shortcut of Android apps with a hardware keyboard.
+  func paste() { tap(0x19, modifiers: 0x01) }
 
   @discardableResult func handleKeyDown(with e: NSEvent) -> Bool {
     guard let h = HIDKeyboard.hidKeycode(macKeyCode: e.keyCode) else { return false }

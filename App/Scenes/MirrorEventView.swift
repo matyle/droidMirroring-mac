@@ -23,21 +23,34 @@ final class MirrorEventView: NSView, NSTextInputClient {
 
   private var markedText: NSMutableAttributedString?
   private var isComposingIME = false
-  private var _currentFrame: NSRect = .zero
   func selectedRange() -> NSRange { markedText.map { NSRange(location: $0.length, length: 0) } ?? NSRange() }
   func markedRange() -> NSRange { markedText?.length ?? 0 > 0 ? NSRange(location: 0, length: markedText!.length) : NSRange() }
   func hasMarkedText() -> Bool { markedText?.length ?? 0 > 0 }
   func attributedSubstring(forProposedRange r: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
   func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
-  func firstRect(forCharacterRange r: NSRange, actualRange: NSRangePointer?) -> NSRect { window?.convertToScreen(convert(_currentFrame, to: nil)) ?? .zero }
+  /// Where the Mac candidate list opens: under the last click, which is usually the text field.
+  func firstRect(forCharacterRange r: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    let p = lastClickPoint ?? NSPoint(x: bounds.midX, y: bounds.midY)
+    return window?.convertToScreen(convert(NSRect(x: p.x, y: p.y - 10, width: 1, height: 20), to: nil)) ?? .zero
+  }
   func characterIndex(for p: NSPoint) -> Int { 0 }
   func insertText(_ string: Any, replacementRange: NSRange) {
     var t: String?; if let a = string as? NSAttributedString { t = a.string } else if let s = string as? String { t = s }
     guard let t, !t.isEmpty else { return }
-    if (isComposingIME || markedText != nil || isCJKIMEActive) && t.allSatisfy({ $0.isASCII }) { return }
     markedText = nil; isComposingIME = false
-    if t.allSatisfy({ $0.isASCII }) { if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
-    else { controlSink?(.setClipboard(text: t, paste: true)) }
+    sendCommittedText(t)
+  }
+
+  /// Text committed by a Mac input method: typed key by key when the virtual keyboard can,
+  /// otherwise (Chinese, emoji…) put on the phone's clipboard and pasted.
+  private func sendCommittedText(_ t: String) {
+    if let keyboard = uhidKeyboard {
+      if keyboard.type(t) { return }
+      controlSink?(.setClipboard(text: t, paste: false))
+      keyboard.paste()
+    } else {
+      controlSink?(.setClipboard(text: t, paste: true))
+    }
   }
   func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) { if let a = string as? NSAttributedString { markedText = NSMutableAttributedString(attributedString: a) } else if let s = string as? String { markedText = NSMutableAttributedString(string: s) }; isComposingIME = true }
   func unmarkText() { markedText = nil; isComposingIME = false }
@@ -83,7 +96,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
 
   // A drag ends exactly where the mouse is released; Android derives any fling from the
   // real moves that preceded it.
-  override func mouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
+  override func mouseDown(with e: NSEvent) { lastClickPoint = convert(e.locationInWindow, from: nil); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
   override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; if leftClickWokeDevice { return }; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
     if routeToUHID(buttonUp: e) { return }
@@ -254,10 +267,11 @@ final class MirrorEventView: NSView, NSTextInputClient {
     var notches = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.022 : event.scrollingDeltaY
     if event.modifierFlags.contains(.option) { notches *= 0.5 }
     let o = scrollOrigin ?? (x, y)
-    // scrcpy-server 3.1 reads at most ±1.0 per message, so larger steps go out as several.
+    // scrcpy-server multiplies the ±1.0 on the wire by 16, so a message carries up to 16
+    // notches; larger steps go out as several.
     while abs(notches) > 0.0001 {
-      let step = max(-1, min(1, notches))
-      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: step, buttons: currentButtons))
+      let step = max(-16, min(16, notches))
+      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: step / 16, buttons: currentButtons))
       notches -= step
     }
     if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended { scrollOrigin = nil }
@@ -356,15 +370,34 @@ final class MirrorEventView: NSView, NSTextInputClient {
     return (max(0, min(Int32(deviceDimensions.width) - 1, Int32((p.x / vw) * deviceDimensions.width))), max(0, min(Int32(deviceDimensions.height) - 1, Int32(((vh - p.y) / vh) * deviceDimensions.height))))
   }
 
-  private var isCJKIMEActive: Bool {
-    guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
-    guard let p = TISGetInputSourceProperty(src, kTISPropertyLocalizedName) else { return false }
-    let n = (Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue() as String).lowercased()
-    return n.contains("pinyin") || n.contains("wubi") || n.contains("cangjie") || n.contains("bopomofo") || n.contains("japanese") || n.contains("korean") || n.contains("简体") || n.contains("繁体") || n.contains("拼音") || n.contains("五笔") || n.contains("仓颉") || n.contains("注音") || n.contains("微信") || n.contains("搜狗") || n.contains("百度")
+  /// A Mac input method (Pinyin, Kana, Hangul…) is selected rather than a plain layout like ABC.
+  private var isInputMethodActive: Bool {
+    guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+          let p = TISGetInputSourceProperty(src, kTISPropertyInputSourceType) else { return false }
+    return (Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue() as String) != (kTISTypeKeyboardLayout as String)
   }
+
+  /// With a Mac input method selected, it composes the text (with its own candidate list) for
+  /// printable keys, and every key while a composition is open; Ctrl/Option combinations and
+  /// other keys outside a composition still go straight to the phone.
+  private func routesToMacInputMethod(_ e: NSEvent) -> Bool {
+    guard isInputMethodActive, !e.modifierFlags.contains(.control), !e.modifierFlags.contains(.option) else { return false }
+    if hasMarkedText() { return true }
+    guard let c = e.charactersIgnoringModifiers?.unicodeScalars.first else { return false }
+    return c.value >= 0x20 && c.value != 0x7F && !(0xF700...0xF8FF).contains(c.value)
+  }
+
+  private var keysInMacInputMethod: Set<UInt16> = []
+  private var lastClickPoint: NSPoint?
+
   override func keyDown(with e: NSEvent) {
     pendingCaptureKey = nil
     if wakeIfAsleep?() == true { return }
+    if routesToMacInputMethod(e) {
+      keysInMacInputMethod.insert(e.keyCode)
+      interpretKeyEvents([e])
+      return
+    }
     if uhidKeyboard?.handleKeyDown(with: e) == true { return }
     if let kc = MirrorKeyMap.androidKeycode(for: e) {
       if let m = markedText, m.length > 0 { let t = m.string; markedText = nil; isComposingIME = false; if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
@@ -373,7 +406,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
     let hm = isComposingIME; inputContext?.handleEvent(e)
     if !isComposingIME, !hm, let ch = e.characters, !ch.isEmpty, !ch.allSatisfy({ $0.isASCII }) { controlSink?(.setClipboard(text: ch, paste: true)) }
   }
-  override func keyUp(with e: NSEvent) { if uhidKeyboard?.handleKeyUp(with: e) == true { return }; if let kc = MirrorKeyMap.androidKeycode(for: e) { controlSink?(.keycode(kc, action: .up, metaState: MirrorKeyMap.metaState(for: e))) } }
+  override func keyUp(with e: NSEvent) { if keysInMacInputMethod.remove(e.keyCode) != nil { return }; if uhidKeyboard?.handleKeyUp(with: e) == true { return }; if let kc = MirrorKeyMap.androidKeycode(for: e) { controlSink?(.keycode(kc, action: .up, metaState: MirrorKeyMap.metaState(for: e))) } }
   override func flagsChanged(with e: NSEvent) { if handleCaptureKey(e) { return }; uhidKeyboard?.handleFlagsChanged(with: e) }
   override func doCommand(by sel: Selector) {
     func commit() { guard let m = markedText, m.length > 0 else { return }; let t = m.string; markedText = nil; isComposingIME = false; if t.allSatisfy({ $0.isASCII }) { if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
