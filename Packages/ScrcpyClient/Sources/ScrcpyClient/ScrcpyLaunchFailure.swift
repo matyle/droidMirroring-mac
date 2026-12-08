@@ -11,7 +11,7 @@ public enum ScrcpyLaunchFailure: Sendable, Equatable {
   case display
   case unknown
 
-  /// Message fragments come from scrcpy 3.1's server sources:
+  /// Message fragments come from scrcpy 3.1's server sources, unchanged in 3.3.4:
   /// video/SurfaceEncoder.java, audio/AudioEncoder.java, audio/*Capture.java, video/ScreenCapture.java
   /// (https://github.com/Genymobile/scrcpy/tree/v3.1/server/src/main/java/com/genymobile/scrcpy).
   /// The first error record that matches decides.

@@ -18,6 +18,12 @@ final class ScrcpyOptionsTests: XCTestCase {
     XCTAssertTrue(args.contains("screen_off_timeout=2073600000"))
   }
 
+  func test_serverArgs_displayImePolicy() {
+    XCTAssertFalse(ScrcpyOptions().serverArgs(scid: "abc12345").contains(where: { $0.hasPrefix("display_ime_policy=") }))
+    let args = ScrcpyOptions(newDisplay: "1920x1080/240", displayImePolicy: "local").serverArgs(scid: "abc12345")
+    XCTAssertTrue(args.contains("display_ime_policy=local"))
+  }
+
   func test_serverArgs_fusionFreeform() {
     let opts = ScrcpyOptions(audioEnabled: false, maxSize: 1080, newDisplay: "1920x1080/180")
     let args = opts.serverArgs(scid: "deadbeef")

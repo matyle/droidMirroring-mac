@@ -254,10 +254,11 @@ final class MirrorEventView: NSView, NSTextInputClient {
     var notches = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.022 : event.scrollingDeltaY
     if event.modifierFlags.contains(.option) { notches *= 0.5 }
     let o = scrollOrigin ?? (x, y)
-    // scrcpy-server 3.1 reads at most ±1.0 per message, so larger steps go out as several.
+    // scrcpy-server multiplies the ±1.0 on the wire by 16, so a message carries up to 16
+    // notches; larger steps go out as several.
     while abs(notches) > 0.0001 {
-      let step = max(-1, min(1, notches))
-      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: step, buttons: currentButtons))
+      let step = max(-16, min(16, notches))
+      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: step / 16, buttons: currentButtons))
       notches -= step
     }
     if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended { scrollOrigin = nil }

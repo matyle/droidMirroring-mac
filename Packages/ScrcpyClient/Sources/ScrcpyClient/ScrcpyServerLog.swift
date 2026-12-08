@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The server prints each record as `[server] LEVEL: message`; a message may span
 /// the following unprefixed lines (encoder / display lists, stack traces).
-/// Format: https://github.com/Genymobile/scrcpy/blob/v3.1/server/src/main/java/com/genymobile/scrcpy/util/Ln.java
+/// Format: https://github.com/Genymobile/scrcpy/blob/v3.3.4/server/src/main/java/com/genymobile/scrcpy/util/Ln.java
 public struct ScrcpyServerLog: Sendable, Equatable {
   public enum Level: String, Sendable, Equatable {
     case verbose = "VERBOSE"

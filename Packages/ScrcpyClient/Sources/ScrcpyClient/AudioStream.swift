@@ -76,7 +76,7 @@ public actor AudioStream {
     let fourCC = header.withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
     // 0: the device could not capture audio and keeps mirroring video only.
     // 1: audio configuration error; the server is about to exit.
-    // https://github.com/Genymobile/scrcpy/blob/v3.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+    // https://github.com/Genymobile/scrcpy/blob/v3.3.4/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
     if fourCC == 0 {
       throw DroidMirroringError.audioUnavailable("scrcpy-server disabled audio: the device could not capture it")
     }
