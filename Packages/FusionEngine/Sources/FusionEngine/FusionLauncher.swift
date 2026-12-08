@@ -43,6 +43,8 @@ public actor FusionLauncher {
     serial: String,
     size: CGSize,
     dpi: Int,
+    videoCodec: String,
+    videoBitRate: Int,
     frameSink: @escaping MirrorSession.FrameSink
   ) async throws -> FusionSession {
     try await launchVirtualDisplay(
@@ -50,6 +52,8 @@ public actor FusionLauncher {
       serial: serial,
       size: size,
       dpi: dpi,
+      videoCodec: videoCodec,
+      videoBitRate: videoBitRate,
       frameSink: frameSink
     )
   }
@@ -70,6 +74,8 @@ public actor FusionLauncher {
       serial: serial,
       size: size,
       dpi: dpi,
+      videoCodec: "h264",
+      videoBitRate: 4_000_000,
       frameSink: frameSink
     )
   }
@@ -81,6 +87,8 @@ public actor FusionLauncher {
     serial: String,
     size: CGSize,
     dpi: Int,
+    videoCodec: String,
+    videoBitRate: Int,
     frameSink: @escaping MirrorSession.FrameSink
   ) async throws -> FusionSession {
     let beforeIds = try await virtualDisplayIds(serial: serial)
@@ -88,7 +96,8 @@ public actor FusionLauncher {
     let w = Int(size.width.rounded())
     let h = Int(size.height.rounded())
     let options = ScrcpyOptions(
-      videoCodec: "h264",
+      videoBitRate: videoBitRate,
+      videoCodec: videoCodec,
       audioEnabled: false,
       controlEnabled: true,
       newDisplay: "\(w)x\(h)/\(dpi)"

@@ -6,9 +6,11 @@ final class MirrorEventView: NSView, NSTextInputClient {
   var controlSink: ((ControlMessage) -> Void)?
   var deviceDimensions: CGSize = .zero
   var uhidKeyboard: UHIDKeyboardManager?
-  /// Extrapolate a burst of moves past the release point so Android reads a fling.
-  /// Right for phone scrolling, wrong for dragging freeform windows.
-  var flingExtrapolation = true
+  /// Asked before a click or key press is forwarded; `true` means it woke a sleeping
+  /// phone instead and the rest of that click / key must be dropped.
+  var wakeIfAsleep: (() -> Bool)?
+  private var leftClickWokeDevice = false
+  private var rightClickWokeDevice = false
   /// When set, mouse input drives this relative HID mouse instead of touch injection. The Mac
   /// pointer must be captured first (click in the view); left ⌘ or left ⌥ pressed alone releases it.
   var uhidMouse: UHIDMouseManager? { didSet { if uhidMouse == nil { setMouseCaptured(false) } } }
@@ -47,29 +49,50 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
   override func updateTrackingAreas() { super.updateTrackingAreas(); if let e = trackingArea { removeTrackingArea(e) }; let a = NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil); addTrackingArea(a); trackingArea = a }
-  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.makeFirstResponder(self) }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    window?.makeFirstResponder(self)
+    if let monitor = shortcutMonitor { NSEvent.removeMonitor(monitor); shortcutMonitor = nil }
+    guard window != nil else { return }
+    // A local monitor sees ⌘ combinations before the Mac menus can claim them.
+    shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, self.sendsShortcutToPhone(event), let keyboard = self.uhidKeyboard,
+            keyboard.handleKeyDown(with: event) else { return event }
+      // A ⌘ combination isn't "⌘ pressed alone", so ⌘'s release must not end mouse capture.
+      self.pendingCaptureKey = nil
+      return nil
+    }
+  }
 
-  private var dragStartDevice: (Int32, Int32)?; private var dragMoved = false; private var dragStartTimestamp: TimeInterval = 0
-  override func mouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; currentButtons.insert(.primary); dragMoved = false; if let pt = devicePoint(for: e) { dragStartDevice = pt }; dragStartTimestamp = e.timestamp; sendTouch(.down, event: e) }
-  override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; dragMoved = true; sendTouch(.move, event: e) }
+  deinit {
+    if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+  }
+
+  private var shortcutMonitor: Any?
+  /// ⌘Q, ⌘W, ⌘H, ⌘M, ⌘, (Settings), ⌘. (the ⋯ panel), ⌘R (refresh the display), ⌘` (next window).
+  private static let macShortcutKeys: Set<Int> = [
+    kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Period, kVK_ANSI_R, kVK_ANSI_Grave,
+  ]
+
+  /// ⌘ combinations go to the phone (as Ctrl, see UHIDKeyboardManager) while this view has
+  /// focus, except the ones that run the Mac window.
+  private func sendsShortcutToPhone(_ e: NSEvent) -> Bool {
+    e.modifierFlags.contains(.command) && e.window === window && window?.firstResponder === self
+      && !Self.macShortcutKeys.contains(Int(e.keyCode))
+  }
+
+  // A drag ends exactly where the mouse is released; Android derives any fling from the
+  // real moves that preceded it.
+  override func mouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
+  override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; if leftClickWokeDevice { return }; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
     if routeToUHID(buttonUp: e) { return }
-    if flingExtrapolation, dragMoved, let start = dragStartDevice, let cur = devicePoint(for: e) {
-      let dy = (cur.1 - start.1) * 3; let dx = (cur.0 - start.0) * 3
-      let moved = abs(cur.1 - start.1) + abs(cur.0 - start.0)
-      let elapsed = max(0.001, e.timestamp - dragStartTimestamp)
-      if moved > 8 && (abs(dy) > 2 || abs(dx) > 2) {
-        let h = Int32(deviceDimensions.height); let w = Int32(deviceDimensions.width)
-        let steps = max(3, min(12, Int(moved / 20)))
-        let endX = max(0, min(w - 1, cur.0 + dx)); let endY = max(0, min(h - 1, cur.1 + dy))
-        for i in 1...steps { let t = Double(i) / Double(steps); let ix = Int32(Double(cur.0) + Double(endX - cur.0) * t); let iy = Int32(Double(cur.1) + Double(endY - cur.1) * t); sendTouchAt(.move, x: ix, y: iy) }
-      }
-    }
-    sendTouch(.up, event: e); currentButtons.remove(.primary); dragStartDevice = nil; dragMoved = false
+    if leftClickWokeDevice { leftClickWokeDevice = false; return }
+    sendTouch(.up, event: e); currentButtons.remove(.primary)
   }
   override func mouseMoved(with e: NSEvent) { if routeToUHID(motion: e) { return }; sendTouch(.hoverMove, event: e) }
-  override func rightMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; controlSink?(.backOrScreenOn(action: .down)) }
-  override func rightMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; controlSink?(.backOrScreenOn(action: .up)) }
+  override func rightMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { rightClickWokeDevice = true; return }; controlSink?(.backOrScreenOn(action: .down)) }
+  override func rightMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; if rightClickWokeDevice { rightClickWokeDevice = false; return }; controlSink?(.backOrScreenOn(action: .up)) }
   override func rightMouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; super.rightMouseDragged(with: e) }
   override func otherMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; super.otherMouseDown(with: e) }
   override func otherMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; super.otherMouseUp(with: e) }
@@ -225,14 +248,17 @@ final class MirrorEventView: NSView, NSTextInputClient {
       return
     }
     if event.phase == .began || (scrollOrigin == nil && event.momentumPhase == .began) { scrollOrigin = (x, y) }
-    let d: Double
-    if event.hasPreciseScrollingDeltas { d = event.modifierFlags.contains(.option) ? 1500.0 : 800.0 }
-    else { d = 10.0 }
-    var dx = -event.scrollingDeltaX / d; var dy = event.scrollingDeltaY / d
-    dx = max(-0.05, min(0.05, dx)); dy = max(-0.05, min(0.05, dy))
-    if abs(dy) > 0.0001 {
-      let o = scrollOrigin ?? (x, y)
-      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: dy, buttons: currentButtons))
+    // 1.0 of vscroll is one Android scroll notch (about 64 dp). A wheel click is one notch;
+    // a trackpad point is ~0.022 notch, which moves the mirrored content about as far as the
+    // fingers move at the window sizes this app opens. Option halves the speed.
+    var notches = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.022 : event.scrollingDeltaY
+    if event.modifierFlags.contains(.option) { notches *= 0.5 }
+    let o = scrollOrigin ?? (x, y)
+    // scrcpy-server 3.1 reads at most ±1.0 per message, so larger steps go out as several.
+    while abs(notches) > 0.0001 {
+      let step = max(-1, min(1, notches))
+      controlSink?(.scroll(x: o.0, y: o.1, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), hscroll: 0, vscroll: step, buttons: currentButtons))
+      notches -= step
     }
     if event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended { scrollOrigin = nil }
   }
@@ -338,6 +364,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
   }
   override func keyDown(with e: NSEvent) {
     pendingCaptureKey = nil
+    if wakeIfAsleep?() == true { return }
     if uhidKeyboard?.handleKeyDown(with: e) == true { return }
     if let kc = MirrorKeyMap.androidKeycode(for: e) {
       if let m = markedText, m.length > 0 { let t = m.string; markedText = nil; isComposingIME = false; if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }

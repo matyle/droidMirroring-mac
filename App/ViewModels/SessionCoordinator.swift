@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ADBKit
+import DeviceDiscovery
 import ScrcpyClient
 import MirrorEngine
 import FusionEngine
@@ -58,6 +59,20 @@ final class SessionCoordinator: ObservableObject {
   private var pollTasks: [String: Task<Void, Never>] = [:]
   private var autoMirroredSerials: Set<String> = []
   private var waitingController: WaitingMirrorWindowController?
+  /// Phones that cut USB data while locked (Samsung's `block_usb_lock`), noted at session start.
+  private var blocksUsbWhenLocked: Set<String> = []
+  /// A mirrored phone that vanished from adb while still plugged in.
+  private var lostPhone: LostPhone?
+  private var lostPhoneWatch: Timer?
+
+  private struct LostPhone {
+    let serial: String
+    /// The waiting window asks to unlock the phone instead of saying nothing is connected.
+    let blocksUsbWhenLocked: Bool
+    var nextAdbRestart: Date
+    var restartBackoff: TimeInterval
+  }
+
   private var launchFallbacks: [String: LaunchFallback] = [:]
 
   /// Settings a device could not start with, found by `ScrcpyFallback` during this app run.
@@ -82,12 +97,21 @@ final class SessionCoordinator: ObservableObject {
   func autoMirrorIfNeeded(devices: [Device]) {
     let online = devices.filter { $0.state == .online }
     let onlineSerials = Set(online.map(\.id))
+    if let lost = lostPhone, onlineSerials.contains(lost.serial) {
+      lostPhone = nil
+    }
 
     // Reap zombies — when USB is unplugged the device drops out of the publish
     // list, but our Mirror controller still holds a frozen frame. Close it so
     // the Waiting placeholder can take over.
     for serial in Array(mirrorWindows.keys) where !onlineSerials.contains(serial) {
       log.notice("device \(serial) gone — closing Mirror")
+      if USBPresence.isAttached(serial: serial) {
+        let blocks = blocksUsbWhenLocked.contains(serial)
+        log.notice("device \(serial) still on USB (block_usb_lock=\(blocks)) — will restart adb to find it again")
+        lostPhone = LostPhone(serial: serial, blocksUsbWhenLocked: blocks,
+                              nextAdbRestart: Date().addingTimeInterval(3), restartBackoff: 5)
+      }
       mirrorWindows[serial]?.close()
       mirrorWindows.removeValue(forKey: serial)
       pollTasks[serial]?.cancel()
@@ -120,6 +144,7 @@ final class SessionCoordinator: ObservableObject {
   func syncWaitingWindow(hasOnlineDevice: Bool) {
     let had = waitingController != nil
     log.notice("syncWaiting hasOnlineDevice=\(hasOnlineDevice) hadWaiting=\(had) mirrorCount=\(self.mirrorWindows.count)")
+    watchLostPhone()
     if hasOnlineDevice || !mirrorWindows.isEmpty {
       // CRITICAL: if any Mirror is up, the Waiting placeholder is by
       // definition stale — close it. Without this, a Combine publish that
@@ -138,6 +163,61 @@ final class SessionCoordinator: ObservableObject {
       } else {
         waitingController?.window?.makeKeyAndOrderFront(nil)
       }
+      waitingController?.state.phoneLocked = lostPhone?.blocksUsbWhenLocked == true
+    }
+  }
+
+  /// Once adb drops a USB phone it doesn't look for it again, even after the phone is
+  /// unlocked, until the adb server restarts. While a lost phone stays plugged in, restart
+  /// the server with a growing interval (3 s, then 5 s doubling up to 60 s); stop when the
+  /// phone comes back or is unplugged.
+  private func watchLostPhone() {
+    lostPhoneWatch?.invalidate()
+    lostPhoneWatch = nil
+    guard lostPhone != nil else { return }
+    lostPhoneWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.checkLostPhone() }
+    }
+  }
+
+  private func checkLostPhone() {
+    guard var lost = lostPhone else { return }
+    guard USBPresence.isAttached(serial: lost.serial) else {
+      lostPhone = nil
+      waitingController?.state.phoneLocked = false
+      watchLostPhone()
+      return
+    }
+    // Restarting the server cuts every adb connection, so never while another phone mirrors.
+    guard Date() >= lost.nextAdbRestart, mirrorWindows.isEmpty, fusionWindows.isEmpty else { return }
+    log.notice("restarting adb to find \(lost.serial) again")
+    lost.nextAdbRestart = Date().addingTimeInterval(lost.restartBackoff)
+    lost.restartBackoff = min(60, lost.restartBackoff * 2)
+    lostPhone = lost
+    killAdbServer()
+  }
+
+  /// DeviceMonitor starts the server again as soon as its device tracking fails.
+  private func killAdbServer() {
+    guard let binary = try? ResourceLocator.scrcpyResources().adbBinary else { return }
+    Task.detached {
+      let process = Process()
+      process.executableURL = binary
+      process.arguments = ["kill-server"]
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try? process.run()
+      process.waitUntilExit()
+    }
+  }
+
+  /// Records whether the phone cuts USB data while locked (Samsung's `block_usb_lock`).
+  private func noteUsbLockSetting(serial: String) async {
+    let value = try? await adb.shell("settings get secure block_usb_lock", serial: serial)
+    if value?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
+      blocksUsbWhenLocked.insert(serial)
+    } else {
+      blocksUsbWhenLocked.remove(serial)
     }
   }
 
@@ -234,7 +314,24 @@ final class SessionCoordinator: ObservableObject {
   /// Open a single Android desktop on a virtual display, no specific app forced.
   /// Used by the "Desktop Mode" button — the device shows whatever its launcher
   /// (Samsung DeX / Pixel / AOSP) puts on a secondary display.
-  func openDesktop(for device: Device, size: CGSize = CGSize(width: 2560, height: 1440), dpi: Int = 160) async {
+  /// Desktop mode is mostly UI text, which smears at the phone mirror's bitrate.
+  static let desktopVideoBitRate = 16_000_000
+
+  /// Desktop display for a window on `screen`: 16:9, about 85% of the screen's width,
+  /// in the screen's real pixels so the window can show it pixel for pixel, at a
+  /// density that draws Android's UI at 3/4 of macOS size (1 dp = 0.75 pt).
+  private static func desktopDisplay(on screen: NSScreen?) -> (size: CGSize, dpi: Int) {
+    let scale = screen?.backingScaleFactor ?? 2
+    let visible = screen?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+    // 120pt of height is left for the window's title bar, toolbar and status footer.
+    let widthPoints = min(visible.width * 0.85, (visible.height - 120) * 16 / 9)
+    // Multiples of 16 keep hardware encoders happy.
+    let width = Int(widthPoints * scale) / 16 * 16
+    let height = width * 9 / 16 / 16 * 16
+    return (CGSize(width: width, height: height), Int((120 * scale).rounded()))
+  }
+
+  func openDesktop(for device: Device) async {
     trustDevice(device.id)
     let pseudoApp = InstalledApp(packageName: "desktop", label: "Desktop", iconPNG: nil)
     let key = fusionKey(serial: device.id, packageName: pseudoApp.packageName)
@@ -261,10 +358,16 @@ final class SessionCoordinator: ObservableObject {
       let renderer = controller.renderer
       let resources = try ResourceLocator.scrcpyResources()
       let launcher = FusionLauncher(adb: adb, scrcpyResources: resources)
+      let display = Self.desktopDisplay(on: controller.window?.screen ?? NSScreen.main)
       let session = try await launcher.openDesktop(
         serial: device.id,
-        size: size,
-        dpi: dpi,
+        size: display.size,
+        dpi: display.dpi,
+        // H.265 whatever the Mirror codec setting: at desktop sizes the Mac decodes H.264 at
+        // ~100 ms a frame and falls behind (H.265: ~5 ms). Only a phone that already needed the
+        // H.264 fallback gets H.264, since it can't encode H.265 at all.
+        videoCodec: launchFallbacks[device.id]?.videoCodec ?? "h265",
+        videoBitRate: Self.desktopVideoBitRate,
         frameSink: { pixelBuffer, _ in
           renderer.render(pixelBuffer: pixelBuffer)
         }
@@ -419,8 +522,65 @@ final class SessionCoordinator: ObservableObject {
   ) async throws {
     let resources = try ResourceLocator.scrcpyResources()
     let launcher = ScrcpyServerLauncher(adb: adb, serial: device.id, resources: resources)
+    var options = options
+    let keepAwake = UserDefaults.standard.object(forKey: "mirror.keepAwake") as? Bool ?? true
+    if keepAwake, await prepareKeepAwake(serial: device.id) {
+      options.screenOffTimeoutMs = Self.keepAwakeScreenOffTimeoutMs
+    }
+    await noteUsbLockSetting(serial: device.id)
     try await controller.session.start(launcher: launcher, options: options)
     await controller.bindControl()
+  }
+
+  // MARK: keep awake
+
+  /// `screen_off_timeout` (ms) held on the phone while mirroring: 24 days. No settings
+  /// screen offers this value, so finding it on a phone at launch means an earlier
+  /// session's restore never ran (e.g. the phone rebooted mid-mirror).
+  static let keepAwakeScreenOffTimeoutMs = 2_073_600_000
+  /// Kept on the phone itself so any later launch can undo a leftover, even after a
+  /// wireless serial (ip:port) changes.
+  private static let savedScreenOffTimeoutPath = "/data/local/tmp/droidmirroring-screen-off-timeout"
+
+  /// Saves the phone's own screen-off timeout, or first restores the saved one if an
+  /// earlier session left `keepAwakeScreenOffTimeoutMs` behind. Returns `false` when
+  /// there is no real value for scrcpy-server to restore at the end, in which case
+  /// the setting must be left alone.
+  private func prepareKeepAwake(serial: String) async -> Bool {
+    func readInt(_ command: String) async throws -> Int? {
+      Int(try await adb.shell(command, serial: serial).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let path = Self.savedScreenOffTimeoutPath
+    let readTimeout = "settings get system screen_off_timeout"
+    do {
+      var reading = try await readInt(readTimeout)
+      // On a relaunch the previous session's cleanup restores the phone's value a moment
+      // after the stop; wait for it so its late write can't overwrite the new session's.
+      var polls = 0
+      while reading == Self.keepAwakeScreenOffTimeoutMs, polls < 10 {
+        try await Task.sleep(nanoseconds: 200_000_000)
+        reading = try await readInt(readTimeout)
+        polls += 1
+      }
+      guard let current = reading else {
+        log.error("keep-awake off for \(serial): screen_off_timeout is not a number")
+        return false
+      }
+      if current != Self.keepAwakeScreenOffTimeoutMs {
+        _ = try await adb.shell("echo \(current) > \(path)", serial: serial)
+        return true
+      }
+      guard let saved = try await readInt("cat \(path)") else {
+        log.error("keep-awake off for \(serial): leftover screen_off_timeout and no saved value to restore")
+        return false
+      }
+      _ = try await adb.shell("settings put system screen_off_timeout \(saved)", serial: serial)
+      log.notice("restored leftover screen_off_timeout on \(serial) to \(saved) ms")
+      return true
+    } catch {
+      log.error("keep-awake off for \(serial): \(error)")
+      return false
+    }
   }
 
   /// Tear down and re-launch the scrcpy session for `serial` without closing

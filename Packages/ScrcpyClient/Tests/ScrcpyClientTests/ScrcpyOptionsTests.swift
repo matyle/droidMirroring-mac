@@ -10,6 +10,12 @@ final class ScrcpyOptionsTests: XCTestCase {
     XCTAssertTrue(args.contains("control=true"))
     XCTAssertFalse(args.contains(where: { $0.hasPrefix("max_size=") }))
     XCTAssertFalse(args.contains(where: { $0.hasPrefix("new_display=") }))
+    XCTAssertFalse(args.contains(where: { $0.hasPrefix("screen_off_timeout=") }))
+  }
+
+  func test_serverArgs_screenOffTimeout() {
+    let args = ScrcpyOptions(screenOffTimeoutMs: 2_073_600_000).serverArgs(scid: "abc12345")
+    XCTAssertTrue(args.contains("screen_off_timeout=2073600000"))
   }
 
   func test_serverArgs_fusionFreeform() {

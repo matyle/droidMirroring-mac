@@ -49,8 +49,6 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     let renderer = try MetalFrameRenderer()
     self.renderer = renderer
     let eventView = MirrorEventView(layer: renderer.layer)
-    // Freeform windows are dragged and resized, not flung.
-    eventView.flingExtrapolation = false
     self.eventView = eventView
     self.appLabel = appLabel
 
@@ -101,6 +99,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     onClose = nil
     eventView.uhidMouse?.destroy()
     eventView.uhidMouse = nil
+    eventView.uhidKeyboard?.destroy()
+    eventView.uhidKeyboard = nil
     controlQueue?.finish()
     controlQueue = nil
     let pump = controlPump
@@ -154,7 +154,21 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
       self.applyDimensions(initialSize)
       return true
     }
-    if !attached { await session.mirrorSession.stop() }
+    if !attached {
+      await session.mirrorSession.stop()
+      return
+    }
+
+    // A virtual hardware keyboard, as in phone mode: remote-desktop clients such as UU
+    // Remote read real key presses and ignore text pasted in through the clipboard.
+    // Created after the control channel settles, matching the phone mirror window.
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    await MainActor.run {
+      guard !self.didClose, let queue = self.controlQueue else { return }
+      let keyboard = UHIDKeyboardManager { queue.yield($0) }
+      self.eventView.uhidKeyboard = keyboard
+      keyboard.create()
+    }
   }
 
   private static func mouseHint(captured: Bool) -> String {
@@ -294,15 +308,25 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
 
   private func setInitialFrame(deviceSize: CGSize, window: NSWindow) {
     let screenVisible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-    // Scale device's long edge to ~85% of the screen's long edge — gives a
-    // generous, almost-fullscreen window without bumping into the menu bar.
-    let isLandscape = deviceSize.width >= deviceSize.height
-    let screenLong = max(screenVisible.width, screenVisible.height)
-    let targetLong = screenLong * 0.85
-    let deviceLong = isLandscape ? deviceSize.width : deviceSize.height
-    let scale = targetLong / deviceLong
-    let contentSize = CGSize(width: deviceSize.width * scale, height: deviceSize.height * scale)
-    let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize))
+    // Content = mirror + status footer; the mirror part must keep the device's aspect.
+    let footerHeight = max(0, (window.contentView?.bounds.height ?? 0) - eventView.bounds.height)
+    func windowFrame(mirror size: CGSize) -> NSRect {
+      window.frameRect(forContentRect: NSRect(origin: .zero, size: CGSize(width: size.width, height: size.height + footerHeight)))
+    }
+    // One device pixel per screen pixel when it fits: any scaling softens UI text.
+    let pixelExact = CGSize(width: deviceSize.width / window.backingScaleFactor,
+                            height: deviceSize.height / window.backingScaleFactor)
+    var frame = windowFrame(mirror: pixelExact)
+    if frame.width > screenVisible.width || frame.height > screenVisible.height {
+      // Scale device's long edge to ~85% of the screen's long edge — gives a
+      // generous, almost-fullscreen window without bumping into the menu bar.
+      let isLandscape = deviceSize.width >= deviceSize.height
+      let screenLong = max(screenVisible.width, screenVisible.height)
+      let targetLong = screenLong * 0.85
+      let deviceLong = isLandscape ? deviceSize.width : deviceSize.height
+      let scale = targetLong / deviceLong
+      frame = windowFrame(mirror: CGSize(width: deviceSize.width * scale, height: deviceSize.height * scale))
+    }
     var positioned = frame
     positioned.origin = CGPoint(
       x: screenVisible.midX - frame.width / 2,

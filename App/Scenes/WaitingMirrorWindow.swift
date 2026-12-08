@@ -7,6 +7,7 @@ import SwiftUI
 /// connects, then SessionCoordinator swaps it out for a real Mirror.
 @MainActor
 final class WaitingMirrorWindowController: NSWindowController {
+  let state = WaitingState()
   private static let bezelInset: CGFloat = 8
   private static let bezelCornerRadius: CGFloat = 34
   private static let innerCornerRadius: CGFloat = 26
@@ -49,7 +50,7 @@ final class WaitingMirrorWindowController: NSWindowController {
       window.standardWindowButton($0)?.isHidden = true
     }
 
-    let hosting = NSHostingController(rootView: WaitingPlaceholderView())
+    let hosting = NSHostingController(rootView: WaitingPlaceholderView(state: state))
     hosting.view.wantsLayer = true
 
     let screenClip = NSView()
@@ -100,8 +101,15 @@ final class WaitingMirrorWindowController: NSWindowController {
   required init?(coder: NSCoder) { fatalError() }
 }
 
+@MainActor
+final class WaitingState: ObservableObject {
+  /// The phone is still plugged in but blocks USB until it's unlocked.
+  @Published var phoneLocked = false
+}
+
 /// Inner SwiftUI placeholder — drawn inside the phone bezel's "screen".
 struct WaitingPlaceholderView: View {
+  @ObservedObject var state: WaitingState
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
@@ -110,6 +118,37 @@ struct WaitingPlaceholderView: View {
         colors: [Color(white: 0.18), Color(white: 0.10)],
         startPoint: .top, endPoint: .bottom
       )
+      if state.phoneLocked {
+        lockedContent
+      } else {
+        disconnectedContent
+      }
+    }
+  }
+
+  private var lockedContent: some View {
+    VStack(spacing: 22) {
+      Image(systemName: "lock.iphone")
+        .font(.system(size: 56, weight: .light))
+        .symbolRenderingMode(.hierarchical)
+        .foregroundStyle(.orange)
+        .shadow(color: .orange.opacity(0.35), radius: 12)
+      VStack(spacing: 6) {
+        Text("Unlock Your Phone")
+          .font(.title3.weight(.semibold))
+          .foregroundStyle(.white)
+        Text("It blocks USB while locked.\nMirroring resumes once it's unlocked.")
+          .font(.subheadline)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(.white.opacity(0.65))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .padding(.horizontal, 28)
+  }
+
+  private var disconnectedContent: some View {
+    Group {
       VStack(spacing: 22) {
         Image(systemName: "iphone.gen3")
           .font(.system(size: 56, weight: .light))

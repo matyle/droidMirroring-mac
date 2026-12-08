@@ -6,6 +6,9 @@ import MirrorEngine
 import ScrcpyClient
 import SharedModels
 import SwiftUI
+import os
+
+private let log = Logger(subsystem: "com.droidmirroring.app", category: "mirror-window")
 
 /// Free-standing mirror window. One per device.
 @MainActor
@@ -37,6 +40,10 @@ final class MirrorWindowController: NSWindowController {
   private let adb = ADBClient()
   private var screenStatePoller: Timer?
   private var autoScreenOffEnabled = false   // whether the user wants auto-off
+  /// Phone is asleep (not just its panel powered off): touches and keys are dropped
+  /// until it wakes, and the mirror shows black.
+  private var isDeviceAsleep = false
+  private var lastWakeRequest = Date.distantPast
   /// Device media volume saved before we muted it — restored when switching
   /// back to "phone" mode so we don't leave the phone permanently silent.
   private var savedDeviceVolume: Int?
@@ -240,6 +247,7 @@ final class MirrorWindowController: NSWindowController {
       self.eventView.controlSink = { msg in
         Task { try? await writer.send(msg) }
       }
+      self.eventView.wakeIfAsleep = { [weak self] in self?.wakeIfAsleep() ?? false }
       if let reader {
         let bridge = ClipboardBridge(writer: writer, reader: reader)
         bridge.enabled = clipboardOn
@@ -278,7 +286,7 @@ final class MirrorWindowController: NSWindowController {
 
     // Wake screen on reconnect if already off — prevents deep sleep from re-applying screen-off
     if !isRestarting, autoScreenOff {
-      let alreadyOff = await queryDeviceScreenOff(serial: deviceSerial ?? "")
+      let alreadyOff = await queryDeviceAsleep(serial: deviceSerial ?? "") ?? isScreenOff
       if alreadyOff { try? await writer.send(.setScreenPowerMode(2)); await MainActor.run { self.isScreenOff = false } }
       else { try? await writer.send(.setScreenPowerMode(0)); await MainActor.run { self.isScreenOff = true } }
     }
@@ -334,6 +342,7 @@ final class MirrorWindowController: NSWindowController {
   }
 
   @objc private func wakeDevice() {
+    if wakeIfAsleep() { return }
     // Use setScreenPowerMode(NORMAL) to properly wake the device screen
     isScreenOff = false
     window?.toolbar?.validateVisibleItems()
@@ -453,6 +462,7 @@ final class MirrorWindowController: NSWindowController {
   }
 
   @objc private func toggleScreenOff() {
+    if wakeIfAsleep() { return }
     // Flip to the *desired* state — the poller will reconcile if the device
     // doesn't match (e.g. user already unlocked manually).
     let turnOff = !isScreenOff
@@ -515,9 +525,15 @@ final class MirrorWindowController: NSWindowController {
       guard let self, let serial = self.deviceSerial else { return }
       Task.detached { [weak self] in
         guard let self else { return }
-        let actuallyOff = await self.queryDeviceScreenOff(serial: serial)
+        let queriedAt = Date()
+        guard let actuallyOff = await self.queryDeviceAsleep(serial: serial) else { return }
         let wantsAutoOff = await self.autoScreenOffEnabled
         await MainActor.run {
+          // A reading taken before the last wake request predates that wake.
+          if (queriedAt > self.lastWakeRequest || !actuallyOff), self.isDeviceAsleep != actuallyOff {
+            log.notice("phone \(actuallyOff ? "asleep" : "awake", privacy: .public)")
+            self.isDeviceAsleep = actuallyOff
+          }
           let changed = self.isScreenOff != actuallyOff
           if changed {
             self.isScreenOff = actuallyOff
@@ -537,8 +553,9 @@ final class MirrorWindowController: NSWindowController {
     }
   }
 
-  /// Returns `true` when the device display is off / dozing.
-  private func queryDeviceScreenOff(serial: String) async -> Bool {
+  /// `true` when the phone is asleep or dozing; a panel powered off by the mirror
+  /// still counts as awake. `nil` when the state couldn't be read.
+  private func queryDeviceAsleep(serial: String) async -> Bool? {
     do {
       let out = try await adb.shell("dumpsys power", serial: serial)
       // mWakefulness: Awake | Asleep | Doze | DozeSuspend
@@ -546,10 +563,29 @@ final class MirrorWindowController: NSWindowController {
         let value = out[range.upperBound...].prefix { $0.isLetter }
         return value != "Awake"
       }
-    } catch {
-      // ADB unavailable or device disconnected — keep current state.
+    } catch {}
+    return nil
+  }
+
+  /// Wakes the phone if it is asleep. Returns `true` when it did, in which case the
+  /// click / key that triggered it must not be forwarded: it would land on the
+  /// lock screen or an app mid-wake.
+  private func wakeIfAsleep() -> Bool {
+    guard isDeviceAsleep else { return false }
+    isDeviceAsleep = false
+    lastWakeRequest = Date()
+    Task {
+      guard let writer = await session.control else {
+        log.error("wake skipped: no control channel")
+        return
+      }
+      log.notice("waking phone from mirror input")
+      // KEYCODE_WAKEUP rather than POWER: it can't put an already-awake phone to sleep.
+      // If the mirror had the panel off, scrcpy-server turns it back off after the wake.
+      try? await writer.send(.keycode(224, action: .down))
+      try? await writer.send(.keycode(224, action: .up))
     }
-    return isScreenOff
+    return true
   }
 
   @objc private func openFiles() {
@@ -610,7 +646,8 @@ final class MirrorWindowController: NSWindowController {
       onPin:        { [weak self] in dismiss(); self?.togglePin() },
       onCycleAudio: { [weak self] in dismiss(); self?.cycleAudioOutput() },
       onStayOn:     { [weak self] in dismiss(); self?.toggleStayOn() },
-      onFpsChange:  { [weak self] fps in dismiss(); self?.changeFps(fps) }
+      onFpsChange:  { [weak self] fps in dismiss(); self?.changeFps(fps) },
+      onSettings:   { dismiss() }
     )
     let hosting = NSHostingController(rootView: panel)
     popover.contentViewController = hosting
@@ -690,29 +727,40 @@ final class MirrorWindowController: NSWindowController {
 
     if !hasSetInitialFrame {
       hasSetInitialFrame = true
-      if !restoreWindowFrame() {
+      if let saved = savedWindowFrame() {
+        // The saved frame can come from another panel or rotation (a Fold's near-square
+        // inner screen vs its tall cover screen), so only its place and size carry over.
+        window.setFrame(frame(keepingAreaOf: saved, aspect: aspect, in: window), display: true)
+        window.invalidateShadow()
+      } else {
         setInitialFrame(deviceSize: size, window: window)
       }
       return
     }
     guard changed else { return }
 
-    let oldFrame = window.frame
-    let oldContent = window.contentRect(forFrameRect: oldFrame).size
-    let oldArea = max(1, oldContent.width * oldContent.height)
-    let scale = sqrt(oldArea / (aspect.width * aspect.height))
-    let newContent = CGSize(width: aspect.width * scale, height: aspect.height * scale)
-    let newFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
-    var finalFrame = newFrame
-    finalFrame.origin = CGPoint(
-      x: oldFrame.midX - finalFrame.width / 2,
-      y: oldFrame.midY - finalFrame.height / 2
-    )
     // `animate: true` makes NSWindow interpolate the frame, but during that
     // animation the rounded-bezel mask and the titlebar layer fall briefly
     // out of sync — you see a black square flash. Instant resize avoids it.
-    window.setFrame(finalFrame, display: true, animate: false)
+    window.setFrame(frame(keepingAreaOf: window.frame, aspect: aspect, in: window), display: true, animate: false)
     window.invalidateShadow()
+  }
+
+  /// A frame whose content has `aspect` and the same area as `frame`'s content, centred
+  /// on `frame`, shrunk if needed to fit the visible area of the screen it's on.
+  private func frame(keepingAreaOf frame: NSRect, aspect: NSSize, in window: NSWindow) -> NSRect {
+    let content = window.contentRect(forFrameRect: frame).size
+    let scale = sqrt(max(1, content.width * content.height) / (aspect.width * aspect.height))
+    var newContent = CGSize(width: aspect.width * scale, height: aspect.height * scale)
+    let screen = NSScreen.screens.first { $0.visibleFrame.intersects(frame) } ?? window.screen ?? NSScreen.main
+    if let visible = screen?.visibleFrame {
+      let fullFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
+      let shrink = min(1, visible.width / fullFrame.width, visible.height / fullFrame.height)
+      newContent = CGSize(width: newContent.width * shrink, height: newContent.height * shrink)
+    }
+    var result = window.frameRect(forContentRect: NSRect(origin: .zero, size: newContent))
+    result.origin = CGPoint(x: frame.midX - result.width / 2, y: frame.midY - result.height / 2)
+    return result
   }
 
   private func setInitialFrame(deviceSize: CGSize, window: NSWindow) {
@@ -741,17 +789,13 @@ final class MirrorWindowController: NSWindowController {
     UserDefaults.standard.set(["x": f.origin.x, "y": f.origin.y, "width": f.size.width, "height": f.size.height], forKey: "mirror.windowFrame.\(s)")
   }
 
-  @discardableResult
-  private func restoreWindowFrame() -> Bool {
+  /// The frame saved when this phone's mirror window last closed, if it's still on a screen.
+  private func savedWindowFrame() -> NSRect? {
     guard let s = deviceSerial,
           let d = UserDefaults.standard.dictionary(forKey: "mirror.windowFrame.\(s)") as? [String: CGFloat],
-          let x = d["x"], let y = d["y"], let w = d["width"], let h = d["height"],
-          let win = self.window else { return false }
+          let x = d["x"], let y = d["y"], let w = d["width"], let h = d["height"] else { return nil }
     let f = NSRect(x: x, y: y, width: w, height: h)
-    guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) else { return false }
-    win.setFrame(f, display: true)
-    win.invalidateShadow()
-    return true
+    return NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) ? f : nil
   }
 
   private func aspectRatio(for deviceSize: CGSize) -> NSSize {
@@ -823,6 +867,10 @@ struct MoreActionsPanel: View {
   let onCycleAudio: () -> Void
   let onStayOn: () -> Void
   let onFpsChange: (Int) -> Void
+  /// Closes the panel; the Settings window itself opens through SwiftUI's action.
+  let onSettings: () -> Void
+
+  @Environment(\.openSettings) private var openSettings
 
   var audioLabel: String {
     switch state.audioOutput {
@@ -882,6 +930,11 @@ struct MoreActionsPanel: View {
       }
 
       Tile(symbol: "power", label: String(localized: "Power"), action: onWake)
+      Tile(symbol: "gearshape", label: String(localized: "Settings")) {
+        onSettings()
+        NSApp.activate()
+        openSettings()
+      }
     }
     .padding(12)
     .frame(width: 340)
@@ -1028,11 +1081,44 @@ final class MirrorOverlayBar: NSView {
 
 // MARK: PhoneBezelView — black rounded shell hosting the Metal mirror view
 
+/// The phone bezel color chosen in Settings → Mirror.
+enum BezelColor {
+  /// UserDefaults key; the value is `#RRGGBB` in sRGB, empty or missing = default black.
+  static let defaultsKey = "mirror.bezelColor"
+
+  static var current: NSColor {
+    color(hex: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .black
+  }
+
+  /// `nil` for anything that isn't `#RRGGBB`.
+  static func color(hex: String) -> NSColor? {
+    guard hex.count == 7, hex.hasPrefix("#"), let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255,
+                   green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                   blue: CGFloat(rgb & 0xFF) / 255,
+                   alpha: 1)
+  }
+
+  /// `nil` when the color can't be expressed in sRGB (e.g. a pattern color).
+  static func hex(_ color: NSColor) -> String? {
+    guard let c = color.usingColorSpace(.sRGB) else { return nil }
+    func byte(_ v: CGFloat) -> Int { Int((max(0, min(1, v)) * 255).rounded()) }
+    return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+  }
+}
+
 final class PhoneBezelView: NSView {
+  private var defaultsObserver: NSObjectProtocol?
+
   init(content: NSView, inset: CGFloat, cornerRadius: CGFloat) {
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.cgColor
+    layer?.backgroundColor = BezelColor.current.cgColor
+    defaultsObserver = NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.layer?.backgroundColor = BezelColor.current.cgColor
+    }
     layer?.cornerRadius = cornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
@@ -1048,4 +1134,8 @@ final class PhoneBezelView: NSView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  deinit {
+    if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+  }
 }
