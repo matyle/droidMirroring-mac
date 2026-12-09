@@ -52,17 +52,15 @@ export function caption(text, p, badge) {
   return `<div class="caption" style="opacity:${clamp(p * 2)};transform:translate(-50%,${y}px)">${chip}${esc(text)}</div>`;
 }
 
-/** The app's icon. Its PNG is opaque with white corners, so it is clipped to the icon's own
- *  rounded square (corner radius ≈ 23% of the width, measured from icon_512.png). */
-export const appIcon = (size) =>
-  `<div style="width:${size}px;height:${size}px;border-radius:23%;overflow:hidden;flex:none"><img src="assets/app-icon.png" width="${size}" height="${size}" alt="" style="display:block"></div>`;
+/** The app's icon, transparent margin and shadow included (the square is 80% of `size`). */
+export const appIcon = (size) => `<img src="assets/app-icon.png" width="${size}" height="${size}" alt="" style="display:block;flex:none">`;
 
 /** Title and end cards: navy with the website's dot grid. */
 export function card({ t, title, sub, url }) {
   const a = (start) => ease.out(prog(t, start, start + 0.7));
   const rise = (start) => `opacity:${a(start)};transform:translateY(${lerp(18, 0, a(start))}px)`;
   return `<div class="card">
-    <div style="transform:scale(${lerp(0.7, 1, ease.spring(prog(t, 0.1, 1.1)))});opacity:${a(0.1)}">${appIcon(220)}</div>
+    <div style="transform:scale(${lerp(0.7, 1, ease.spring(prog(t, 0.1, 1.1)))});opacity:${a(0.1)}">${appIcon(270)}</div>
     <div class="card-name" style="${rise(0.45)}">DroidMirroring</div>
     <div class="card-sub" style="${rise(0.85)}">${esc(sub)}</div>
     ${url ? `<div class="card-url" style="${rise(1.25)}">${esc(url)}</div>` : ""}
