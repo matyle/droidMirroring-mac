@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="112" alt="DroidMirroring icon">
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="DroidMirroring icon">
 
 # DroidMirroring
 
@@ -19,7 +19,9 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 
 <br>
 
-<img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="88%" alt="An Android phone mirrored in a DroidMirroring window on macOS">
+<a href="website/public/video/promo-en.mp4"><img src="website/public/screenshots/tour.gif" width="88%" alt="DroidMirroring in action: tapping, scrolling and swiping on a mirrored Android phone"></a>
+
+<sub>▶ <a href="website/public/video/promo-en.mp4">Watch the 40-second tour</a></sub>
 
 </div>
 
@@ -35,18 +37,24 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 | 🎬 **Recording & screenshots** | Save the device screen to MP4 or PNG |
 | 🔀 **Universal binary** | Runs natively on Apple Silicon and Intel Macs |
 
-## Screenshots
+## A look at the app
 
 <table>
   <tr>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" alt="Desktop mode"><p align="center"><sub><b>Desktop mode</b>: Android's desktop on your Mac</sub></p></td>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" alt="File manager"><p align="center"><sub><b>File manager</b>: drag and drop, APK install</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/mirror.webp" alt="Typing Chinese with the Mac input method"><p align="center"><sub><b>Mac input method</b>: type Chinese with the Mac's own candidates (new in 1.6.1)</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/desktop.webp" alt="Desktop mode"><p align="center"><sub><b>Desktop mode</b>: Android apps in their own windows</sub></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" alt="Waiting for a device"><p align="center"><sub><b>Connect</b>: USB or Wi-Fi pairing</sub></p></td>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" alt="Settings"><p align="center"><sub><b>Settings</b>: codec, bitrate, audio output, clipboard</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/files.webp" alt="File manager"><p align="center"><sub><b>File manager</b>: drag and drop, APK install</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/settings.webp" alt="Settings"><p align="center"><sub><b>Settings</b>: quality presets, bezel colors, phone options</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="website/public/screenshots/hero.webp" alt="Mirror window"><p align="center"><sub><b>Mirror window</b>: controls show when the pointer nears the top</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/waiting.webp" alt="Waiting for a device"><p align="center"><sub><b>Connect</b>: USB or Wi-Fi pairing</sub></p></td>
   </tr>
 </table>
+
+<sub>Drawn from the app's real layout; the phone's content is made up.</sub>
 
 ## Install
 

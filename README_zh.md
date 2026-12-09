@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="112" alt="DroidMirroring 图标">
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="DroidMirroring 图标">
 
 # DroidMirroring
 
@@ -19,7 +19,9 @@
 
 <br>
 
-<img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.04.36.9rk2gbyho4.png" width="88%" alt="在 macOS 上用 DroidMirroring 窗口镜像 Android 手机">
+<a href="website/public/video/promo-zh.mp4"><img src="website/public/screenshots/zh/tour.gif" width="88%" alt="DroidMirroring 演示：在镜像的安卓手机上点击、滚动和滑动"></a>
+
+<sub>▶ <a href="website/public/video/promo-zh.mp4">观看 40 秒演示视频</a></sub>
 
 </div>
 
@@ -35,18 +37,24 @@
 | 🎬 **录屏与截图** | 把设备画面存成 MP4 或 PNG |
 | 🔀 **通用二进制** | 原生支持 Apple Silicon 和 Intel Mac |
 
-## 截图
+## 界面一览
 
 <table>
   <tr>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp" alt="桌面模式"><p align="center"><sub><b>桌面模式</b>：在 Mac 上用 Android 桌面</sub></p></td>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.17.49.73um5uxml4.webp" alt="文件管理"><p align="center"><sub><b>文件管理</b>：拖放传输、安装 APK</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/mirror.webp" alt="用 Mac 输入法打中文"><p align="center"><sub><b>Mac 输入法</b>：用 Mac 自带的候选框打中文（1.6.1 新增）</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/desktop.webp" alt="桌面模式"><p align="center"><sub><b>桌面模式</b>：安卓应用各开一个窗口</sub></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png" alt="等待设备"><p align="center"><sub><b>连接</b>：USB 或 Wi-Fi 配对</sub></p></td>
-    <td width="50%"><img src="https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp" alt="设置"><p align="center"><sub><b>设置</b>：编解码器、码率、音频输出、剪贴板</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/files.webp" alt="文件管理"><p align="center"><sub><b>文件管理</b>：拖放传输、安装 APK</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/settings.webp" alt="设置"><p align="center"><sub><b>设置</b>：画质预设、边框颜色、手机选项</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="website/public/screenshots/zh/hero.webp" alt="镜像窗口"><p align="center"><sub><b>镜像窗口</b>：指针移到顶部时才显示控制按钮</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/waiting.webp" alt="等待设备"><p align="center"><sub><b>连接</b>：USB 或 Wi-Fi 配对</sub></p></td>
   </tr>
 </table>
+
+<sub>按应用的真实界面绘制，手机里的内容为虚构示例。</sub>
 
 ## 安装
 

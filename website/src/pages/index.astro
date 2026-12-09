@@ -174,15 +174,27 @@ const faq = [
 
         <div class="wrap">
           <figure class="stage">
-            <img
-              src={hero.src}
-              alt={hero.alt}
-              width={hero.width}
-              height={hero.height}
-              fetchpriority="high"
-              decoding="async"
-            />
+            <video
+              id="tour"
+              src="/video/promo-en.mp4"
+              poster={hero.src}
+              width="1920"
+              height="1080"
+              aria-label="A 40-second tour: plug in, control the phone, type with the Mac keyboard, desktop mode and file transfer"
+              autoplay
+              muted
+              loop
+              playsinline
+            ></video>
           </figure>
+          <script>
+            const tour = document.getElementById("tour") as HTMLVideoElement | null;
+            if (tour && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+              tour.removeAttribute("autoplay");
+              tour.pause();
+              tour.controls = true;
+            }
+          </script>
         </div>
       </section>
 
@@ -514,7 +526,9 @@ const faq = [
     background-size: 14px 14px;
     overflow: hidden;
   }
-  .stage img {
+  .stage video {
+    display: block;
+    height: auto;
     width: 100%;
     border-radius: 0.9rem 0.9rem 0 0;
     box-shadow: var(--shadow);
