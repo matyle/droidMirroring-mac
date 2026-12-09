@@ -1,8 +1,9 @@
 // Every screenshot on the site is resolved here, so swapping image sources is a one-file change.
 //
-// To switch to local files: drop hero.png, mirror.png, desktop.png, files.png, settings.png and
-// waiting.png into website/public/screenshots/, then set USE_LOCAL_SCREENSHOTS to true.
-export const USE_LOCAL_SCREENSHOTS = false;
+// The local images in website/public/screenshots/ are drawn from the app's layout by promo/
+// (`node render.mjs stills en`); the README uses the same files. The remote ones are the June
+// 2026 screenshots, kept for switching back.
+export const USE_LOCAL_SCREENSHOTS = true;
 
 const remote = "https://github.com/matyle/picx-images-hosting/raw/master";
 
@@ -23,55 +24,55 @@ const pick = ({ local, remote: remoteSrc, ...rest }: Entry): Screenshot => ({
   src: USE_LOCAL_SCREENSHOTS ? `/screenshots/${local}` : remoteSrc,
 });
 
-// Width/height are for the remote images; update them along with the switch if the new files differ.
+// Width/height are for the local images (2400×1500); the remote ones differ.
 const entries = {
   hero: {
-    local: "hero.png",
+    local: "hero.webp",
     remote: `${remote}/iShot_2026-06-23_11.17.49.73um5uxml4.webp`,
-    alt: "An Android phone mirrored in a window on the Mac desktop, next to the DroidMirroring file browser",
-    caption: "Your phone and its files, side by side on the Mac",
-    width: 3294,
-    height: 2304,
+    alt: "An Android home screen mirrored in a phone-shaped DroidMirroring window on the Mac desktop",
+    caption: "Your phone in a Mac window",
+    width: 2400,
+    height: 1500,
   },
   mirror: {
-    local: "mirror.png",
+    local: "mirror.webp",
     remote: `${remote}/iShot_2026-06-23_16.04.36.9rk2gbyho4.png`,
-    alt: "An Android lock screen mirrored in a phone-shaped window on a MacBook",
-    caption: "Mirror mode: a phone-shaped window that stays out of your way",
-    width: 4400,
-    height: 2700,
+    alt: "A note open in the mirrored phone, with the Mac's Pinyin candidate list offering 你好世界",
+    caption: "Type with the Mac's own input method, Chinese included",
+    width: 2400,
+    height: 1500,
   },
   desktop: {
-    local: "desktop.png",
+    local: "desktop.webp",
     remote: `${remote}/iShot_2026-06-23_15.53.05.7ehfz47j7r.webp`,
-    alt: "Samsung DeX desktop running in a large DroidMirroring window on a MacBook",
+    alt: "Desktop mode window with a Notes app and a browser open as separate Android windows",
     caption: "Desktop mode: Samsung DeX or Android 14+ freeform in a Mac window",
-    width: 4400,
-    height: 2700,
+    width: 2400,
+    height: 1500,
   },
   files: {
-    local: "files.png",
+    local: "files.webp",
     remote: `${remote}/iShot_2026-06-23_11.17.49.73um5uxml4.webp`,
-    alt: "The DroidMirroring file browser listing folders on the phone's internal storage",
+    alt: "The DroidMirroring file browser showing the phone's camera folder, with a photo dragged out to the Mac",
     caption: "File manager: browse storage, drag files in and out, install APKs",
-    width: 3294,
-    height: 2304,
+    width: 2400,
+    height: 1500,
   },
   settings: {
-    local: "settings.png",
+    local: "settings.webp",
     remote: `${remote}/iShot_2026-06-23_11.14.36.7snvpvl1o5.webp`,
-    alt: "Android quick settings panel opened inside the mirrored phone window",
-    caption: "Full control: pull down quick settings with your trackpad",
-    width: 3522,
-    height: 2302,
+    alt: "DroidMirroring Settings on the Appearance page with the blue bezel picked, next to a mirror window with a blue bezel",
+    caption: "Settings: quality presets, bezel colors and phone options",
+    width: 2400,
+    height: 1500,
   },
   waiting: {
-    local: "waiting.png",
+    local: "waiting.webp",
     remote: `${remote}/iShot_2026-06-23_16.11.49.4xv7k7mpkq.png`,
     alt: "DroidMirroring window showing No Device Connected with an Add Wireless Device button",
     caption: "Waiting for a device: plug in over USB or add one over Wi-Fi",
-    width: 4400,
-    height: 2700,
+    width: 2400,
+    height: 1500,
   },
 } satisfies Record<string, Entry>;
 
