@@ -3,6 +3,7 @@
 //   node render.mjs frames en 2,5.5,17             → out/frame-<lang>-<t>.png (spot checks)
 //   node render.mjs gif en 18 6                    → out/loop-<lang>.gif (start s, length s)
 //   node render.mjs stills en|zh                   → out/stills/<name>-<lang>.webp
+//   node render.mjs xhs                            → out/xhs/xhs-<n>.png (Xiaohongshu, 1620×2160)
 //   node render.mjs serve                          → preview URL for film.html / stills.html
 // Fonts come from Google Fonts, so rendering needs a network connection.
 import { chromium } from "playwright-core";
@@ -16,6 +17,7 @@ import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, "out");
 mkdirSync(path.join(out, "stills"), { recursive: true });
+mkdirSync(path.join(out, "xhs"), { recursive: true });
 const FPS = 60;
 
 /** The app's own icon, served as assets/app-icon.png. */
@@ -104,6 +106,17 @@ async function stills(server, lang) {
   await browser.close();
 }
 
+async function xhs(server) {
+  const { browser, page } = await openPage(server, "xhs.html", "lang=zh&render", { width: 1080, height: 1440, scale: 1.5 });
+  for (const name of await page.evaluate(() => window.STILLS.names)) {
+    await page.evaluate((n) => window.STILLS.show(n), name);
+    const file = path.join(out, "xhs", `${name}.png`);
+    await page.screenshot({ path: file });
+    console.log("wrote", file);
+  }
+  await browser.close();
+}
+
 const [mode, lang = "en", ...rest] = process.argv.slice(2);
 const flag = (name) => { const i = rest.indexOf(name); return i < 0 ? undefined : Number(rest[i + 1]); };
 if (mode === "serve") {
@@ -118,6 +131,7 @@ try {
   else if (mode === "frames") await frames(server, lang, rest[0].split(",").map(Number));
   else if (mode === "gif") gif(lang, Number(rest[0] ?? 18), Number(rest[1] ?? 6));
   else if (mode === "stills") await stills(server, lang);
+  else if (mode === "xhs") await xhs(server);
   else throw new Error("usage: node render.mjs film|frames|gif|stills <en|zh> … | serve");
 } finally {
   server.close();

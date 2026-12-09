@@ -13,6 +13,7 @@ node render.mjs film en               # out/promo-en.mp4 (also: zh)
 node render.mjs gif en 9.2 6.2        # out/loop-en.gif from 9.2 s, 6.2 s long
 node render.mjs stills en             # out/stills/*-en.webp
 node render.mjs frames en 12.5,19     # single frames for spot checks
+node render.mjs xhs                   # out/xhs/xhs-1…7.png, Xiaohongshu carousel (Chinese, 3:4)
 ```
 
 Rendering needs Google Chrome, `ffmpeg` and `cwebp` (`brew install ffmpeg webp`), and a network
@@ -28,5 +29,6 @@ connection for the Google Fonts. Copy the results from `out/` into `website/publ
 - `ui.js`: the app's windows and the generic Android screens.
 - `scenes.js`: scenes 2–6 as one timeline; `film.js` adds the title and end cards.
 - `stills.js`: the README compositions.
+- `xhs.js`: the Xiaohongshu carousel (not stored in the repo; post the PNGs from `out/xhs/`).
 
 When the app's UI changes, update `ui.js` to match before re-rendering.
