@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="112" alt="DroidMirroring icon">
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="DroidMirroring icon">
 
 # DroidMirroring
 
