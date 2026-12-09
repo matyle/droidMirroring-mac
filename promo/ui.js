@@ -1,6 +1,6 @@
 // DroidMirroring's windows redrawn from the app's SwiftUI layout (sizes in px at 1.5 × the
 // app's points), plus a generic Android phone. Every name, photo and app on the phone is made up.
-import { T, esc, clamp, lerp } from "./core.js";
+import { T, esc, clamp, lerp, appIcon } from "./core.js";
 
 // ---------- icons: 24×24 stroke glyphs standing in for the app's SF Symbols ----------
 const G = {
@@ -295,7 +295,7 @@ export function settingsWindow({ x, y, scale = 1, bezel = "Black" }) {
   const swatch = ([en, zh, c]) => `<div class="sw ${en === bezel ? "on" : ""}"><i style="background:${c}"></i><span>${T(en, zh)}</span></div>`;
   return `<div class="mac-win settings" style="left:${x}px;top:${y}px;transform:scale(${scale});transform-origin:0 0">
     <div class="st-side">${trafficLights(1)}
-      <div class="st-app">${`<img src="assets/app-icon.png" width="66" height="66" alt="">`}<span><b>DroidMirroring</b><small>${T("Version 1.6.1", "版本 1.6.1")}</small></span></div>
+      <div class="st-app">${appIcon(66)}<span><b>DroidMirroring</b><small>${T("Version 1.6.1", "版本 1.6.1")}</small></span></div>
       <div class="st-phone"><i></i><span><b>Android</b><small>${T("Connected over USB", "已通过 USB 连接")}</small></span></div>
       ${nav.map(([n, g, c, on]) => `<div class="st-nav ${on ? "on" : ""}"><span class="st-tile" style="background:${c}">${icon(g, 22, "#fff", 2)}</span>${n}</div>`).join("")}
     </div>

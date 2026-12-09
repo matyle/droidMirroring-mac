@@ -52,7 +52,10 @@ export function caption(text, p, badge) {
   return `<div class="caption" style="opacity:${clamp(p * 2)};transform:translate(-50%,${y}px)">${chip}${esc(text)}</div>`;
 }
 
-export const appIcon = (size) => `<img src="assets/app-icon.png" width="${size}" height="${size}" alt="" style="display:block">`;
+/** The app's icon. Its PNG is opaque with white corners, so it is clipped to the icon's own
+ *  rounded square (corner radius ≈ 23% of the width, measured from icon_512.png). */
+export const appIcon = (size) =>
+  `<div style="width:${size}px;height:${size}px;border-radius:23%;overflow:hidden;flex:none"><img src="assets/app-icon.png" width="${size}" height="${size}" alt="" style="display:block"></div>`;
 
 /** Title and end cards: navy with the website's dot grid. */
 export function card({ t, title, sub, url }) {
