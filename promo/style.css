@@ -86,7 +86,7 @@ body { font-family: var(--ui); -webkit-font-smoothing: antialiased; }
 .fps { font: 600 24px/1 ui-rounded, var(--ui); }
 
 /* generic mac window */
-.mac-win { position: absolute; border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 40px 80px rgba(0,0,0,.4), 0 0 0 1px rgba(0,0,0,.18); transform-origin: 50% 50%; font-family: var(--ui); }
+.mac-win { position: absolute; border-radius: 16px; overflow: hidden; background: #fff; color: #1d1d1f; box-shadow: 0 40px 80px rgba(0,0,0,.4), 0 0 0 1px rgba(0,0,0,.18); transform-origin: 50% 50%; font-family: var(--ui); }
 .titlebar { position: relative; height: 60px; display: flex; align-items: center; background: #f2f2f4; border-bottom: 1px solid #d9d9de; }
 .titlebar .lights { top: 21px; }
 .titlebar .t { margin-left: 120px; font: 600 19px/1 var(--ui); color: #2a2a2e; }
