@@ -65,7 +65,13 @@ final class NALUTests: XCTestCase {
     let sps: [UInt8] = [0x42, 0x01, 0x01, 0x00, 0x00, 0x03, 0x00, 0x90]
     let pps: [UInt8] = [0x44, 0x01, 0xC1]
     let idr: [UInt8] = [0x26, 0x01, 0xAF]
-    let packet = [0, 0, 0, 1] + vps + [0, 0, 0, 1] + sps + [0, 0, 1] + pps + [0, 0, 1] + idr
+    let sc4: [UInt8] = [0, 0, 0, 1]
+    let sc3: [UInt8] = [0, 0, 1]
+    var packet: [UInt8] = []
+    packet.append(contentsOf: sc4 + vps)
+    packet.append(contentsOf: sc4 + sps)
+    packet.append(contentsOf: sc3 + pps)
+    packet.append(contentsOf: sc3 + idr)
     let sets = NALU.parameterSets(annexB: Data(packet), codec: .h265)
     XCTAssertEqual(sets, NALU.ParameterSets(vps: Data(vps), sps: Data(sps), pps: Data(pps)))
   }
@@ -74,7 +80,12 @@ final class NALUTests: XCTestCase {
     let sps: [UInt8] = [0x67, 0x64, 0x00, 0x1F]
     let pps: [UInt8] = [0x68, 0xEE, 0x3C, 0x80]
     let sei: [UInt8] = [0x06, 0x05]
-    let packet = [0, 0, 0, 1] + sps + [0, 0, 0, 1] + pps + [0, 0, 1] + sei
+    let sc4: [UInt8] = [0, 0, 0, 1]
+    let sc3: [UInt8] = [0, 0, 1]
+    var packet: [UInt8] = []
+    packet.append(contentsOf: sc4 + sps)
+    packet.append(contentsOf: sc4 + pps)
+    packet.append(contentsOf: sc3 + sei)
     let sets = NALU.parameterSets(annexB: Data(packet), codec: .h264)
     XCTAssertEqual(sets, NALU.ParameterSets(vps: nil, sps: Data(sps), pps: Data(pps)))
   }

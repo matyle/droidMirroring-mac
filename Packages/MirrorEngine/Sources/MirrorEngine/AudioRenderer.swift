@@ -2,8 +2,17 @@ import Foundation
 import AudioToolbox
 import AVFoundation
 import CoreMedia
+import os
 import ScrcpyClient
 import SharedModels
+
+private let log = Logger(subsystem: "com.droidmirroring.app", category: "audio")
+
+/// Sentinel returned from the AudioConverter input callback once the single
+/// queued packet has been supplied. Returning `(0, noErr)` instead signals
+/// end-of-stream (EOF), which latches macOS's Opus AudioConverter into a
+/// permanent EOF state so every packet after the first decodes 0 frames.
+private let kAudioConverterNoMoreData: OSStatus = 0x6E6F6461 // 'noda'
 
 /// Decodes compressed audio packets (Opus / AAC / FLAC / raw) from scrcpy-server
 /// and plays them through `AVAudioEngine`. Output is **interleaved** Float32
@@ -71,7 +80,7 @@ public final class AudioRenderer: @unchecked Sendable {
       player.play()
       engineStarted = true
     } catch {
-      print("[audio] engine start failed: \(error)")
+      log.error("engine start failed: \(error.localizedDescription, privacy: .public)")
     }
   }
 
@@ -119,19 +128,27 @@ public final class AudioRenderer: @unchecked Sendable {
     lock.unlock()
     if paused { return }
 
+    guard let pcm = try decode(packet: packet, isConfig: isConfig) else { return }
+    if !engineStarted { start() }
+    player.scheduleBuffer(pcm, completionHandler: nil)
+  }
+
+  /// Decode a single compressed (or raw) scrcpy audio packet into a PCM buffer.
+  /// Returns `nil` for config packets or packets that emit 0 frames.
+  internal func decode(packet: Data, isConfig: Bool) throws -> AVAudioPCMBuffer? {
     if isConfig {
       magicCookie = packet
       if let c = converter {
         AudioConverterDispose(c)
         converter = nil
       }
-      return
+      return nil
     }
     if converter == nil {
       try makeConverter()
     }
-    guard let conv = converter else { return }
-    try decodeAndEnqueue(conv: conv, packet: packet, pts: pts)
+    guard let conv = converter else { return nil }
+    return try decodePacket(conv: conv, packet: packet)
   }
 
   // MARK: converter
@@ -154,7 +171,7 @@ public final class AudioRenderer: @unchecked Sendable {
 
   // MARK: decode
 
-  private func decodeAndEnqueue(conv: AudioConverterRef, packet: Data, pts: CMTime) throws {
+  private func decodePacket(conv: AudioConverterRef, packet: Data) throws -> AVAudioPCMBuffer? {
     pendingPacket = packet
     pendingPacketConsumed = false
 
@@ -191,15 +208,13 @@ public final class AudioRenderer: @unchecked Sendable {
       ablPtr.unsafeMutablePointer,
       nil
     )
-    if status != noErr {
-      print("[audio] AudioConverterFillComplexBuffer status=\(status)")
-      return
+    if status != noErr && status != kAudioConverterNoMoreData {
+      log.error("AudioConverterFillComplexBuffer status=\(status)")
+      return nil
     }
-    if ioOutputDataPackets == 0 { return }
+    if ioOutputDataPackets == 0 { return nil }
     pcm.frameLength = ioOutputDataPackets
-
-    if !engineStarted { start() }
-    player.scheduleBuffer(pcm, completionHandler: nil)
+    return pcm
   }
 
   fileprivate func provideInputPacket(
@@ -209,7 +224,7 @@ public final class AudioRenderer: @unchecked Sendable {
   ) -> OSStatus {
     guard !pendingPacketConsumed, let packet = pendingPacket else {
       ioNumberDataPackets.pointee = 0
-      return noErr
+      return kAudioConverterNoMoreData
     }
     let count = packet.count
 
@@ -229,7 +244,11 @@ public final class AudioRenderer: @unchecked Sendable {
       mDataByteSize: UInt32(count),
       mData: bytes
     )
-    ioNumberDataPackets.pointee = 1
+    if codec == .raw, inAsbd.mBytesPerPacket > 0 {
+      ioNumberDataPackets.pointee = UInt32(count) / inAsbd.mBytesPerPacket
+    } else {
+      ioNumberDataPackets.pointee = 1
+    }
 
     if let outDesc = outDataPacketDescription {
       packetDesc.mStartOffset = 0

@@ -410,7 +410,9 @@ final class MirrorWindowController: NSWindowController {
   }
 
   /// Apply an audio-output mode to both the Mac-side renderer and the device.
-  /// - `"mac"`:   Mac plays audio, device muted (avoid double sound)
+  /// - `"mac"`:   Mac plays audio; scrcpy's `REMOTE_SUBMIX` already silences the
+  ///              phone speaker, so media volume must stay non-zero (setting
+  ///              stream 3 to 0 mutes the captured submix on Pixel / AOSP).
   /// - `"phone"`: Device plays audio, Mac renderer paused
   /// - `"none"`:  Everything silent
   private func applyAudioOutput(_ mode: String) {
@@ -425,18 +427,21 @@ final class MirrorWindowController: NSWindowController {
     Task {
       switch mode {
       case "mac":
-        // Save current volume (first time) then mute so we don't get
-        // duplicate audio from both speakers.
-        if savedDeviceVolume == nil {
-          savedDeviceVolume = await fetchDeviceVolume(serial: serial)
+        // Do NOT set media volume to 0: scrcpy's default audio capture
+        // (REMOTE_SUBMIX) already redirects audio away from the phone speaker,
+        // and muting stream 3 causes Android's mixer to feed silence into the
+        // capture stream. If we previously muted for "none" mode, restore it.
+        if let level = savedDeviceVolume {
+          await setDeviceVolume(serial: serial, level: level)
+          savedDeviceVolume = nil
         }
-        await setDeviceVolume(serial: serial, level: 0)
 
       case "phone":
-        // Restore the original device volume.
-        let level = savedDeviceVolume ?? 7
-        await setDeviceVolume(serial: serial, level: level)
-        savedDeviceVolume = nil
+        // Restore the original device volume if we muted it earlier.
+        if let level = savedDeviceVolume {
+          await setDeviceVolume(serial: serial, level: level)
+          savedDeviceVolume = nil
+        }
 
       case "none":
         if savedDeviceVolume == nil {

@@ -138,14 +138,14 @@ public final class MirrorSession: @unchecked Sendable {
     do {
       codec = try await stream.readCodecHeader()
     } catch {
-      log.error("audio codec header failed: \(error)")
+      log.error("audio codec header failed: \(error.localizedDescription, privacy: .public)")
       return
     }
     let renderer: AudioRenderer
     do {
       renderer = try AudioRenderer(codec: codec)
     } catch {
-      log.error("AudioRenderer init failed: \(error)")
+      log.error("AudioRenderer init failed: \(error.localizedDescription, privacy: .public)")
       return
     }
     let installed = lock.withLock {
@@ -163,7 +163,11 @@ public final class MirrorSession: @unchecked Sendable {
       } catch is CancellationError {
         return
       } catch {
-        log.error("audio loop error: \(error)")
+        // Errors caused by stop() closing the socket are expected teardowns, not failures.
+        let expected = Task.isCancelled || lock.withLock { _state == .stopping || _state == .stopped }
+        if !expected {
+          log.error("audio loop error: \(error.localizedDescription, privacy: .public)")
+        }
         return
       }
     }
