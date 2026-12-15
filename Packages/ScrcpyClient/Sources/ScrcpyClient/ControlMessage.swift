@@ -20,7 +20,7 @@ public struct MotionButton: OptionSet, Sendable { public let rawValue: UInt32; p
 public struct ControlMessage: Sendable { public let type: ControlMessageType; public let payload: Data; public func serialize() -> Data { var d = Data([type.rawValue]); d.append(payload); return d } }
 
 public extension ControlMessage {
-  static func touch(action: TouchAction, x: Int32, y: Int32, screenWidth: UInt16, screenHeight: UInt16, pressure: Double = 1.0, pointerId: UInt64 = 0xFFFF_FFFF_FFFF_FFFF, actionButton: MotionButton = .primary, buttons: MotionButton = []) -> ControlMessage { var p = Data(); p.appendByte(action.rawValue); p.appendBE(UInt64: pointerId); p.appendBE(UInt32: UInt32(bitPattern: x)); p.appendBE(UInt32: UInt32(bitPattern: y)); p.appendBE(UInt16: screenWidth); p.appendBE(UInt16: screenHeight); p.appendBE(UInt16: UInt16(max(0, min(1, pressure)) * Double(UInt16.max))); p.appendBE(UInt32: actionButton.rawValue); p.appendBE(UInt32: buttons.rawValue); return ControlMessage(type: .injectTouchEvent, payload: p) }
+  static func touch(action: TouchAction, x: Int32, y: Int32, screenWidth: UInt16, screenHeight: UInt16, pressure: Double = 1.0, pointerId: UInt64 = 0xFFFF_FFFF_FFFF_FFFF, actionButton: MotionButton = [], buttons: MotionButton = []) -> ControlMessage { var p = Data(); p.appendByte(action.rawValue); p.appendBE(UInt64: pointerId); p.appendBE(UInt32: UInt32(bitPattern: x)); p.appendBE(UInt32: UInt32(bitPattern: y)); p.appendBE(UInt16: screenWidth); p.appendBE(UInt16: screenHeight); p.appendBE(UInt16: UInt16(max(0, min(1, pressure)) * Double(UInt16.max))); p.appendBE(UInt32: actionButton.rawValue); p.appendBE(UInt32: buttons.rawValue); return ControlMessage(type: .injectTouchEvent, payload: p) }
   static func scroll(x: Int32, y: Int32, screenWidth: UInt16, screenHeight: UInt16, hscroll: Double, vscroll: Double, buttons: MotionButton = []) -> ControlMessage { var p = Data(); p.appendBE(UInt32: UInt32(bitPattern: x)); p.appendBE(UInt32: UInt32(bitPattern: y)); p.appendBE(UInt16: screenWidth); p.appendBE(UInt16: screenHeight); p.appendBE(Int16: Int16(max(-1, min(1, hscroll)) * Double(Int16.max))); p.appendBE(Int16: Int16(max(-1, min(1, vscroll)) * Double(Int16.max))); p.appendBE(UInt32: buttons.rawValue); return ControlMessage(type: .injectScrollEvent, payload: p) }
   static func keycode(_ keycode: Int32, action: KeyEventAction, repeatCount: UInt32 = 0, metaState: UInt32 = 0) -> ControlMessage { var p = Data(); p.appendByte(action.rawValue); p.appendBE(UInt32: UInt32(bitPattern: keycode)); p.appendBE(UInt32: repeatCount); p.appendBE(UInt32: metaState); return ControlMessage(type: .injectKeycode, payload: p) }
   static func text(_ string: String) -> ControlMessage { var p = Data(); let b = Data(string.utf8); p.appendBE(UInt32: UInt32(b.count)); p.append(b); return ControlMessage(type: .injectText, payload: p) }
@@ -29,6 +29,16 @@ public extension ControlMessage {
   static func setClipboard(text: String, sequence: UInt64 = 0, paste: Bool = false) -> ControlMessage { var p = Data(); p.appendBE(UInt64: sequence); p.appendByte(paste ? 1 : 0); let b = Data(text.utf8); p.appendBE(UInt32: UInt32(b.count)); p.append(b); return ControlMessage(type: .setClipboard, payload: p) }
   static func rotateDevice() -> ControlMessage { ControlMessage(type: .rotateDevice, payload: Data()) }
   static func setScreenPowerMode(_ mode: UInt8) -> ControlMessage { ControlMessage(type: .setScreenPowerMode, payload: Data([mode])) }
+  static func expandNotificationPanel() -> ControlMessage { ControlMessage(type: .expandNotificationPanel, payload: Data()) }
+  static func expandSettingsPanel() -> ControlMessage { ControlMessage(type: .expandSettingsPanel, payload: Data()) }
+  static func collapsePanels() -> ControlMessage { ControlMessage(type: .collapsePanels, payload: Data()) }
+  /// scrcpy 3.x wire format: [len:1][utf8_name:len] (max 255 bytes).
+  static func startApp(_ name: String) -> ControlMessage {
+    let bytes = Data(name.utf8.prefix(255))
+    var p = Data([UInt8(bytes.count)])
+    p.append(bytes)
+    return ControlMessage(type: .startApp, payload: p)
+  }
 
   // UHID
   /// scrcpy wire format: [id:2][vendor_id:2][product_id:2][name_len:1][name:N][desc_len:2][desc:N]

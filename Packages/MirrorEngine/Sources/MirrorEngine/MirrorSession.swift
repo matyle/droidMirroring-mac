@@ -31,6 +31,8 @@ public final class MirrorSession: @unchecked Sendable {
   public private(set) var control: ControlSocketWriter?
   public private(set) var deviceMessageReader: DeviceMessageReader?
   public private(set) var audioEnabled: Bool = false
+  /// Invoked when the video stream terminates unexpectedly while `.streaming`.
+  public var onUnexpectedDisconnect: (@Sendable (String) -> Void)?
 
   /// Pause audio playback on the Mac side.  scrcpy still streams audio packets;
   /// they are silently dropped until `resumeAudio()` is called.
@@ -183,8 +185,16 @@ public final class MirrorSession: @unchecked Sendable {
         return
       } catch {
         // Errors caused by stop() closing the socket are not failures.
-        lock.withLock {
-          if _state == .streaming { _state = .failed("\(error)") }
+        let notifyReason: String? = lock.withLock {
+          if _state == .streaming {
+            let reason = error.localizedDescription
+            _state = .failed(reason)
+            return reason
+          }
+          return nil
+        }
+        if let reason = notifyReason {
+          onUnexpectedDisconnect?(reason)
         }
         return
       }

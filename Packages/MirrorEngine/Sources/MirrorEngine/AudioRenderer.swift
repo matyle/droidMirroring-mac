@@ -41,6 +41,7 @@ public final class AudioRenderer: @unchecked Sendable {
   /// grow and old audio doesn't burst out on resume.
   private var _isPaused = false
   private let lock = NSLock()
+  private var configObserver: NSObjectProtocol?
 
   // Per-call state for the AudioConverter input callback.
   private var pendingPacket: Data?
@@ -66,29 +67,66 @@ public final class AudioRenderer: @unchecked Sendable {
     self.outputFormat = fmt
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: outputFormat)
+    // macOS stops AVAudioEngine whenever the default output device changes
+    // (e.g. AirPods connect/disconnect). Automatically restart so sound resumes.
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: engine,
+      queue: nil
+    ) { [weak self] _ in
+      self?.handleEngineConfigurationChange()
+    }
   }
 
   deinit {
+    if let obs = configObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
     if let c = converter { AudioConverterDispose(c) }
     scratch?.deallocate()
   }
 
+  private func handleEngineConfigurationChange() {
+    lock.lock()
+    let paused = _isPaused
+    let wasStarted = engineStarted
+    engineStarted = false
+    lock.unlock()
+    guard wasStarted, !paused else { return }
+    log.notice("audio output configuration changed; restarting AVAudioEngine")
+    start()
+  }
+
   public func start() {
-    guard !engineStarted else { return }
+    lock.lock()
+    if engineStarted && engine.isRunning {
+      lock.unlock()
+      return
+    }
+    lock.unlock()
     do {
       try engine.start()
       player.play()
+      lock.lock()
       engineStarted = true
+      lock.unlock()
     } catch {
       log.error("engine start failed: \(error.localizedDescription, privacy: .public)")
     }
   }
 
   public func stop() {
-    if engineStarted {
+    if let obs = configObserver {
+      NotificationCenter.default.removeObserver(obs)
+      configObserver = nil
+    }
+    lock.lock()
+    let wasStarted = engineStarted
+    engineStarted = false
+    lock.unlock()
+    if wasStarted || engine.isRunning {
       player.stop()
       engine.stop()
-      engineStarted = false
     }
     if let c = converter {
       AudioConverterDispose(c)

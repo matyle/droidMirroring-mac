@@ -347,6 +347,7 @@ final class SessionCoordinator: ObservableObject {
       }
 
       let controller = try FusionAppWindowController(appLabel: "Desktop — \(device.model.isEmpty ? device.id : device.model)")
+      controller.deviceSerial = device.id
       controller.onClose = { [weak self] in
         Task { @MainActor in
           await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: pseudoApp.packageName)
@@ -398,6 +399,7 @@ final class SessionCoordinator: ObservableObject {
       }
 
       let controller = try FusionAppWindowController(appLabel: app.label)
+      controller.deviceSerial = device.id
       controller.onClose = { [weak self] in
         Task { @MainActor in
           await self?.fusionWindowDidClose(deviceSerial: device.id, packageName: app.packageName)
@@ -486,14 +488,23 @@ final class SessionCoordinator: ObservableObject {
     let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? 4
     let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
+    let rawSource = defaults.string(forKey: "mirror.audioSource") ?? "auto"
     let fallback = launchFallbacks[serial]
+    let wantsAudio = (audioOutput == "mac" || audioOutput == "both") && !(fallback?.audioDisabled ?? false)
+    let wantsDup = audioOutput == "both"
+    let resolvedSource: String? = {
+      if wantsDup { return "playback" }
+      return rawSource == "auto" ? nil : rawSource
+    }()
 
     return ScrcpyOptions(
       videoBitRate: bitrateMbps * 1_000_000,
       maxFps: maxFps,
       videoCodec: fallback?.videoCodec ?? codec,
       audioCodec: "opus",
-      audioEnabled: audioOutput == "mac" && !(fallback?.audioDisabled ?? false),
+      audioEnabled: wantsAudio,
+      audioSource: resolvedSource,
+      audioDup: wantsDup,
       controlEnabled: true,
       displayId: displayId
     )
@@ -654,6 +665,52 @@ final class SessionCoordinator: ObservableObject {
       controller.close()
       mirrorWindows.removeValue(forKey: serial)
       activePanel.removeValue(forKey: serial)
+    }
+  }
+
+  /// Automatically retry mirroring after an unexpected stream drop (Wi-Fi hiccup
+  /// or brief USB glitch) without closing the user's window.
+  private var reconnectingSerials: Set<String> = []
+
+  func reconnectMirror(for serial: String, reason: String) async {
+    guard !reconnectingSerials.contains(serial) else { return }
+    guard let controller = mirrorWindows[serial], !controller.isRestarting else { return }
+    reconnectingSerials.insert(serial)
+    defer { reconnectingSerials.remove(serial) }
+
+    log.warning("unexpected disconnect for \(serial): \(reason, privacy: .public); attempting auto-reconnect")
+    pollTasks[serial]?.cancel()
+    pollTasks[serial] = nil
+
+    let delays: [UInt64] = [1_000_000_000, 2_000_000_000, 4_000_000_000]
+    for (idx, delay) in delays.enumerated() {
+      guard mirrorWindows[serial] === controller else { return }
+      controller.showToast(String(localized: "Connection lost — reconnecting (\(idx + 1)/\(delays.count))…"), autoHide: false)
+      try? await Task.sleep(nanoseconds: delay)
+      guard mirrorWindows[serial] === controller else { return }
+
+      // Wait until the device is actually visible to adb before relaunching.
+      let online = (try? await adb.listDevices())?.contains(where: { $0.id == serial && $0.state == .online }) ?? false
+      guard online else { continue }
+
+      let displayId = activePanel[serial]?.id ?? 0
+      let device = Device(id: serial, model: await controller.session.deviceName, state: .online)
+      controller.isRestarting = true
+      await controller.session.stop()
+      do {
+        try await launchSession(for: device, options: launchOptions(for: serial, displayId: displayId), into: controller)
+        startActiveDisplayPolling(for: device)
+        controller.showToast(String(localized: "Reconnected"))
+        log.notice("auto-reconnected \(serial) on attempt \(idx + 1)")
+        return
+      } catch {
+        controller.isRestarting = false
+        log.warning("reconnect attempt \(idx + 1) failed for \(serial): \(error.localizedDescription, privacy: .public)")
+      }
+    }
+
+    if mirrorWindows[serial] === controller {
+      controller.showToast(String(localized: "Disconnected — reconnect your phone to resume"), autoHide: false)
     }
   }
 

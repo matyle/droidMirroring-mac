@@ -6,6 +6,10 @@ final class MirrorEventView: NSView, NSTextInputClient {
   var controlSink: ((ControlMessage) -> Void)?
   var deviceDimensions: CGSize = .zero
   var uhidKeyboard: UHIDKeyboardManager?
+  /// Called when the user drops local files or APKs onto the mirrored screen.
+  var onDropFiles: (([URL]) -> Void)?
+  /// Called when a file drag enters/leaves the view so the window can show a drop hint.
+  var onDragHoverChanged: ((Bool) -> Void)?
   /// Asked before a click or key press is forwarded; `true` means it woke a sleeping
   /// phone instead and the rest of that click / key must be dropped.
   var wakeIfAsleep: (() -> Bool)?
@@ -56,7 +60,12 @@ final class MirrorEventView: NSView, NSTextInputClient {
   func unmarkText() { markedText = nil; isComposingIME = false }
 
   private var trackingArea: NSTrackingArea?; private var currentButtons: MotionButton = []
-  init(layer hostedLayer: CALayer) { super.init(frame: .zero); wantsLayer = true; layer = hostedLayer }
+  init(layer hostedLayer: CALayer) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer = hostedLayer
+    registerForDraggedTypes([.fileURL])
+  }
   required init?(coder: NSCoder) { fatalError() }
   override var acceptsFirstResponder: Bool { true }; override func becomeFirstResponder() -> Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -101,7 +110,10 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func mouseUp(with e: NSEvent) {
     if routeToUHID(buttonUp: e) { return }
     if leftClickWokeDevice { leftClickWokeDevice = false; return }
-    sendTouch(.up, event: e); currentButtons.remove(.primary)
+    // Clear `.primary` BEFORE sending ACTION_UP: scrcpy/Android expects `buttons`
+    // to reflect post-release state (0) while `actionButton` names the released button.
+    currentButtons.remove(.primary)
+    sendTouch(.up, event: e)
   }
   override func mouseMoved(with e: NSEvent) { if routeToUHID(motion: e) { return }; sendTouch(.hoverMove, event: e) }
   override func rightMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { rightClickWokeDevice = true; return }; controlSink?(.backOrScreenOn(action: .down)) }
@@ -110,6 +122,108 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func otherMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; super.otherMouseDown(with: e) }
   override func otherMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; super.otherMouseUp(with: e) }
   override func otherMouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; super.otherMouseDragged(with: e) }
+
+  // MARK: Trackpad pinch-to-zoom (two-finger multi-touch via scrcpy PointersState)
+
+  private var pinchActive = false
+  private var pinchCenter: (x: Double, y: Double) = (0, 0)
+  private var pinchHalfSpan: Double = 0
+  private static let pinchPointer1: UInt64 = 20
+  private static let pinchPointer2: UInt64 = 21
+
+  override func magnify(with event: NSEvent) {
+    guard uhidMouse == nil, deviceDimensions.width > 0, deviceDimensions.height > 0 else {
+      super.magnify(with: event)
+      return
+    }
+    let w = Double(deviceDimensions.width)
+    let h = Double(deviceDimensions.height)
+    let maxHalfSpan = min(w, h) * 0.45
+
+    func sendPinchFinger(_ action: TouchAction, pointerId: UInt64, dx: Double, dy: Double) {
+      let fx = max(0, min(Int32(w) - 1, Int32((pinchCenter.x + dx).rounded())))
+      let fy = max(0, min(Int32(h) - 1, Int32((pinchCenter.y + dy).rounded())))
+      controlSink?(.touch(
+        action: action,
+        x: fx,
+        y: fy,
+        screenWidth: UInt16(deviceDimensions.width),
+        screenHeight: UInt16(deviceDimensions.height),
+        pressure: action == .up ? 0 : 1,
+        pointerId: pointerId,
+        actionButton: [],
+        buttons: []
+      ))
+    }
+
+    switch event.phase {
+    case .began:
+      guard let pt = devicePoint(for: event) else { return }
+      pinchActive = true
+      pinchCenter = (Double(pt.0), Double(pt.1))
+      pinchHalfSpan = max(40.0, min(w, h) * 0.16)
+      let dx = pinchHalfSpan * 0.707
+      let dy = pinchHalfSpan * 0.707
+      sendPinchFinger(.down, pointerId: Self.pinchPointer1, dx: -dx, dy: -dy)
+      sendPinchFinger(.down, pointerId: Self.pinchPointer2, dx: dx, dy: dy)
+    case .changed:
+      guard pinchActive else { return }
+      pinchHalfSpan = max(16.0, min(maxHalfSpan, pinchHalfSpan * (1.0 + Double(event.magnification))))
+      let dx = pinchHalfSpan * 0.707
+      let dy = pinchHalfSpan * 0.707
+      sendPinchFinger(.move, pointerId: Self.pinchPointer1, dx: -dx, dy: -dy)
+      sendPinchFinger(.move, pointerId: Self.pinchPointer2, dx: dx, dy: dy)
+    case .ended, .cancelled:
+      guard pinchActive else { return }
+      let dx = pinchHalfSpan * 0.707
+      let dy = pinchHalfSpan * 0.707
+      sendPinchFinger(.up, pointerId: Self.pinchPointer2, dx: dx, dy: dy)
+      sendPinchFinger(.up, pointerId: Self.pinchPointer1, dx: -dx, dy: -dy)
+      pinchActive = false
+    default:
+      break
+    }
+  }
+
+  // MARK: Drag & Drop files / APKs onto mirrored screen
+
+  private func draggedFileURLs(from sender: NSDraggingInfo) -> [URL] {
+    let urls = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] ?? []
+    return urls.filter { url in
+      var isDir: ObjCBool = false
+      return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+    }
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard onDropFiles != nil, !draggedFileURLs(from: sender).isEmpty else { return [] }
+    onDragHoverChanged?(true)
+    return .copy
+  }
+
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard onDropFiles != nil, !draggedFileURLs(from: sender).isEmpty else { return [] }
+    return .copy
+  }
+
+  override func draggingExited(_ sender: NSDraggingInfo?) {
+    onDragHoverChanged?(false)
+  }
+
+  override func draggingEnded(_ sender: NSDraggingInfo) {
+    onDragHoverChanged?(false)
+  }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    onDragHoverChanged?(false)
+    let urls = draggedFileURLs(from: sender)
+    guard let handler = onDropFiles, !urls.isEmpty else { return false }
+    handler(urls)
+    return true
+  }
 
   // MARK: UHID mouse + pointer capture (modeled on upstream scrcpy mouse_capture.c)
 
@@ -363,7 +477,20 @@ final class MirrorEventView: NSView, NSTextInputClient {
   }
 
   private func sendTouch(_ action: TouchAction, event: NSEvent) { guard let (x, y) = devicePoint(for: event) else { return }; sendTouchAt(action, x: x, y: y) }
-  private func sendTouchAt(_ action: TouchAction, x: Int32, y: Int32) { controlSink?(.touch(action: action, x: x, y: y, screenWidth: UInt16(deviceDimensions.width), screenHeight: UInt16(deviceDimensions.height), pressure: action == .up ? 0 : 1, buttons: (action == .hoverMove) ? [] : currentButtons)) }
+  private func sendTouchAt(_ action: TouchAction, x: Int32, y: Int32) {
+    let actionBtn: MotionButton = (action == .down || action == .up) ? .primary : []
+    let btns: MotionButton = (action == .hoverMove) ? [] : currentButtons
+    controlSink?(.touch(
+      action: action,
+      x: x,
+      y: y,
+      screenWidth: UInt16(deviceDimensions.width),
+      screenHeight: UInt16(deviceDimensions.height),
+      pressure: action == .up || action == .hoverMove ? 0 : 1,
+      actionButton: actionBtn,
+      buttons: btns
+    ))
+  }
   private func devicePoint(for event: NSEvent) -> (Int32, Int32)? {
     guard deviceDimensions.width > 0, deviceDimensions.height > 0 else { return nil }
     let p = convert(event.locationInWindow, from: nil); let vw = bounds.width; let vh = bounds.height; guard vw > 0, vh > 0 else { return nil }

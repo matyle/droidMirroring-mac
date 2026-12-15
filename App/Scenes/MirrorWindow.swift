@@ -33,6 +33,7 @@ final class MirrorWindowController: NSWindowController {
     set { UserDefaults.standard.set(newValue, forKey: "mirror.audioOutput") }
   }
   private var clipboardBridge: ClipboardBridge?
+  private var notificationBridge: NotificationBridge?
   private let deviceDisplayName: String
 
   // Screen-state poller — keeps `isScreenOff` in sync with the phone's real
@@ -53,6 +54,10 @@ final class MirrorWindowController: NSWindowController {
   private var chromeHideTimer: Timer?
   private var mouseMonitor: Any?
   private var uhidKeyboard: UHIDKeyboardManager?
+  private var dropHighlightView: NSView?
+  private var toastPill: NSVisualEffectView?
+  private var toastLabel: NSTextField?
+  private var toastHideWorkItem: DispatchWorkItem?
   /// One ordered path to the control socket: a Task per message could deliver a key-up
   /// before its key-down, or a paste shortcut before the clipboard text it pastes.
   private var controlQueue: AsyncStream<ControlMessage>.Continuation?
@@ -164,6 +169,75 @@ final class MirrorWindowController: NSWindowController {
       self?.recorder.append(pixelBuffer: buffer, pts: pts)
     }
 
+    // Translucent drop-zone highlight border over the phone screen.
+    let dropOverlay = NSView()
+    dropOverlay.wantsLayer = true
+    dropOverlay.layer?.borderWidth = 3
+    dropOverlay.layer?.borderColor = NSColor.controlAccentColor.cgColor
+    dropOverlay.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+    dropOverlay.layer?.cornerRadius = Self.innerCornerRadius
+    dropOverlay.isHidden = true
+    screenClip.addSubview(dropOverlay)
+    dropOverlay.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      dropOverlay.leadingAnchor.constraint(equalTo: screenClip.leadingAnchor),
+      dropOverlay.trailingAnchor.constraint(equalTo: screenClip.trailingAnchor),
+      dropOverlay.topAnchor.constraint(equalTo: screenClip.topAnchor),
+      dropOverlay.bottomAnchor.constraint(equalTo: screenClip.bottomAnchor),
+    ])
+    self.dropHighlightView = dropOverlay
+
+    // Floating status toast pill (used for drag-and-drop progress & reconnects).
+    let pill = NSVisualEffectView()
+    pill.material = .hudWindow
+    pill.blendingMode = .withinWindow
+    pill.state = .active
+    pill.wantsLayer = true
+    pill.layer?.cornerRadius = 14
+    pill.layer?.masksToBounds = true
+    pill.alphaValue = 0
+    pill.isHidden = true
+    let label = NSTextField(labelWithString: "")
+    label.font = .systemFont(ofSize: 12, weight: .medium)
+    label.textColor = .labelColor
+    label.lineBreakMode = .byTruncatingMiddle
+    label.alignment = .center
+    pill.addSubview(label)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 12),
+      label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -12),
+      label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 6),
+      label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -6),
+    ])
+    screenClip.addSubview(pill)
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      pill.centerXAnchor.constraint(equalTo: screenClip.centerXAnchor),
+      pill.bottomAnchor.constraint(equalTo: screenClip.bottomAnchor, constant: -16),
+      pill.widthAnchor.constraint(lessThanOrEqualTo: screenClip.widthAnchor, constant: -28),
+    ])
+    self.toastPill = pill
+    self.toastLabel = label
+
+    eventView.onDragHoverChanged = { [weak self] hovering in
+      self?.dropHighlightView?.isHidden = !hovering
+      if hovering {
+        self?.showToast(String(localized: "Drop to send to Downloads or install APK"), autoHide: false)
+      } else {
+        self?.hideToast()
+      }
+    }
+    eventView.onDropFiles = { [weak self] urls in
+      self?.handleDroppedFiles(urls)
+    }
+    session.onUnexpectedDisconnect = { [weak self] reason in
+      Task { @MainActor [weak self] in
+        guard let self, let serial = self.deviceSerial else { return }
+        await SessionCoordinator.shared.reconnectMirror(for: serial, reason: reason)
+      }
+    }
+
     // Hide all chrome by default; cursor near the top edge fades it back in.
     DispatchQueue.main.async { [weak self] in
       self?.setChrome(revealed: false, animated: false)
@@ -207,6 +281,8 @@ final class MirrorWindowController: NSWindowController {
     chromeHideTimer = nil
     clipboardBridge?.stop()
     clipboardBridge = nil
+    notificationBridge?.stop()
+    notificationBridge = nil
     Task {
       if recorder.isRecording {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -298,6 +374,15 @@ final class MirrorWindowController: NSWindowController {
       else { try? await writer.send(.setScreenPowerMode(0)); await MainActor.run { self.isScreenOff = true } }
     }
 
+    if let serial = deviceSerial {
+      await MainActor.run {
+        self.notificationBridge?.stop()
+        let nb = NotificationBridge(serial: serial, deviceName: self.deviceDisplayName)
+        self.notificationBridge = nb
+        nb.start()
+      }
+    }
+
     // UHID keyboard — create after control channel is fully settled
     try? await Task.sleep(nanoseconds: 300_000_000)
     let km = UHIDKeyboardManager { queue.yield($0) }
@@ -379,6 +464,96 @@ final class MirrorWindowController: NSWindowController {
     sendKey(action: .up, code: 187)
   }
 
+  @objc private func expandNotifications() {
+    Task {
+      if let writer = await session.control {
+        try? await writer.send(.expandNotificationPanel())
+      }
+    }
+  }
+
+  @objc private func volumeUp() {
+    sendKey(action: .down, code: 24)  // KEYCODE_VOLUME_UP
+    sendKey(action: .up, code: 24)
+  }
+
+  @objc private func volumeDown() {
+    sendKey(action: .down, code: 25)  // KEYCODE_VOLUME_DOWN
+    sendKey(action: .up, code: 25)
+  }
+
+  // MARK: Toast HUD & Drag-and-Drop
+
+  func showToast(_ text: String, autoHide: Bool = true) {
+    toastHideWorkItem?.cancel()
+    toastHideWorkItem = nil
+    guard let pill = toastPill, let label = toastLabel else { return }
+    label.stringValue = text
+    pill.isHidden = false
+    NSAnimationContext.runAnimationGroup { ctx in
+      ctx.duration = 0.16
+      pill.animator().alphaValue = 1
+    }
+    if autoHide {
+      let item = DispatchWorkItem { [weak self] in self?.hideToast() }
+      toastHideWorkItem = item
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: item)
+    }
+  }
+
+  func hideToast() {
+    toastHideWorkItem?.cancel()
+    toastHideWorkItem = nil
+    guard let pill = toastPill else { return }
+    NSAnimationContext.runAnimationGroup({ ctx in
+      ctx.duration = 0.18
+      pill.animator().alphaValue = 0
+    }, completionHandler: {
+      Task { @MainActor in
+        if pill.alphaValue == 0 { pill.isHidden = true }
+      }
+    })
+  }
+
+  private func handleDroppedFiles(_ urls: [URL]) {
+    guard let serial = deviceSerial else { return }
+    Task {
+      for url in urls {
+        let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if ext == "apk" || ext == "xapk" {
+          showToast(String(localized: "Installing \(name)…"), autoHide: false)
+          do {
+            guard let adbBin = try ResourceLocator.scrcpyResources().adbBinary else {
+              throw DroidMirroringError.adbProtocol("adb binary missing")
+            }
+            let installer = ADBInstaller(adbBinary: adbBin)
+            let pkg = try await installer.install(localURL: url, serial: serial)
+            showToast(String(localized: "Installed \(pkg ?? name)"))
+          } catch {
+            log.error("APK install failed for \(name): \(error.localizedDescription, privacy: .public)")
+            showToast(String(localized: "Install failed: \(name)"))
+          }
+        } else {
+          showToast(String(localized: "Sending \(name)…"), autoHide: false)
+          do {
+            let conn = try await adb.openSyncTransport(serial: serial)
+            let sync = SyncSession(connection: conn)
+            let remote = "/sdcard/Download/\(name)"
+            try await sync.send(url, to: remote)
+            try? await sync.quit()
+            let escaped = remote.replacingOccurrences(of: "'", with: "'\\''")
+            _ = try? await adb.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://\(escaped)'", serial: serial)
+            showToast(String(localized: "Sent \(name) → Downloads"))
+          } catch {
+            log.error("File push failed for \(name): \(error.localizedDescription, privacy: .public)")
+            showToast(String(localized: "Send failed: \(name)"))
+          }
+        }
+      }
+    }
+  }
+
   @objc private func rotateDevice() {
     Task {
       if let writer = await session.control {
@@ -392,13 +567,14 @@ final class MirrorWindowController: NSWindowController {
     clipboardBridge?.enabled = isClipboardSyncing
   }
 
-  /// Cycle audio output: mac → phone → none → mac
+  /// Cycle audio output: mac → both → phone → none → mac
   /// Changing audio mode requires restarting the scrcpy server so the new
-  /// `audioEnabled` flag takes effect on the device side.
+  /// `audioEnabled` / `audioDup` flags take effect on the device side.
   @objc private func cycleAudioOutput() {
     let next: String
     switch audioOutput {
-    case "mac":   next = "phone"
+    case "mac":   next = "both"
+    case "both":  next = "phone"
     case "phone": next = "none"
     default:      next = "mac"
     }
@@ -413,20 +589,21 @@ final class MirrorWindowController: NSWindowController {
   /// - `"mac"`:   Mac plays audio; scrcpy's `REMOTE_SUBMIX` already silences the
   ///              phone speaker, so media volume must stay non-zero (setting
   ///              stream 3 to 0 mutes the captured submix on Pixel / AOSP).
+  /// - `"both"`:  Both Mac and phone play audio (`audio_dup=true` on Android 13+)
   /// - `"phone"`: Device plays audio, Mac renderer paused
   /// - `"none"`:  Everything silent
   private func applyAudioOutput(_ mode: String) {
     // 1. Mac-side renderer
     switch mode {
-    case "mac":   session.resumeAudio()
-    default:      session.pauseAudio()
+    case "mac", "both": session.resumeAudio()
+    default:            session.pauseAudio()
     }
 
     // 2. Device-side volume — only touch ADB when the session is live.
     guard let serial = deviceSerial else { return }
     Task {
       switch mode {
-      case "mac":
+      case "mac", "both":
         // Do NOT set media volume to 0: scrcpy's default audio capture
         // (REMOTE_SUBMIX) already redirects audio away from the phone speaker,
         // and muting stream 3 causes Android's mixer to feed silence into the
@@ -647,6 +824,9 @@ final class MirrorWindowController: NSWindowController {
       onBack:       { [weak self] in dismiss(); self?.sendBack() },
       onHome:       { [weak self] in dismiss(); self?.sendHome() },
       onRecents:    { [weak self] in dismiss(); self?.sendRecents() },
+      onNotifications: { [weak self] in dismiss(); self?.expandNotifications() },
+      onVolUp:      { [weak self] in self?.volumeUp() },
+      onVolDown:    { [weak self] in self?.volumeDown() },
       onFiles:      { [weak self] in dismiss(); self?.openFiles() },
       onDesktop:    { [weak self] in dismiss(); self?.openDesktop() },
       onScreenshot: { [weak self] in dismiss(); self?.takeScreenshot() },
@@ -867,6 +1047,9 @@ struct MoreActionsPanel: View {
   let onBack: () -> Void
   let onHome: () -> Void
   let onRecents: () -> Void
+  let onNotifications: () -> Void
+  let onVolUp: () -> Void
+  let onVolDown: () -> Void
   let onFiles: () -> Void
   let onDesktop: () -> Void
   let onScreenshot: () -> Void
@@ -887,6 +1070,7 @@ struct MoreActionsPanel: View {
   var audioLabel: String {
     switch state.audioOutput {
     case "mac":   return String(localized: "Mac")
+    case "both":  return String(localized: "Both")
     case "phone": return String(localized: "Phone")
     default:      return String(localized: "Mute")
     }
@@ -895,6 +1079,7 @@ struct MoreActionsPanel: View {
   var audioSymbol: String {
     switch state.audioOutput {
     case "mac":   return "speaker.wave.3.fill"
+    case "both":  return "hifispeaker.2.fill"
     case "phone": return "iphone.gen2"
     default:      return "speaker.slash.fill"
     }
@@ -941,6 +1126,9 @@ struct MoreActionsPanel: View {
              text: "\(fps)")
       }
 
+      Tile(symbol: "bell.badge",       label: String(localized: "Alerts"),  action: onNotifications)
+      Tile(symbol: "speaker.plus",     label: String(localized: "Vol +"),   action: onVolUp)
+      Tile(symbol: "speaker.minus",    label: String(localized: "Vol −"),   action: onVolDown)
       Tile(symbol: "power", label: String(localized: "Power"), action: onWake)
       Tile(symbol: "gearshape", label: String(localized: "Settings")) {
         onSettings()

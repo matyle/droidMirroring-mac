@@ -19,6 +19,10 @@ public struct ScrcpyOptions: Sendable {
   public var videoEncoder: String?    // MediaCodec name, e.g. "c2.android.avc.encoder"; nil = device default
   public var audioCodec: String       // "aac" | "opus" | "raw"
   public var audioEnabled: Bool
+  /// Optional scrcpy `audio_source`: "output" | "playback" | "mic". nil = scrcpy default ("output").
+  public var audioSource: String?
+  /// Duplicate audio on both device and Mac (requires Android 13+ with `audio_source=playback`).
+  public var audioDup: Bool
   public var controlEnabled: Bool
   public var maxSize: Int             // 0 = native
   public var displayId: Int           // 0 = default; foldables: pick the active panel
@@ -37,6 +41,8 @@ public struct ScrcpyOptions: Sendable {
     videoEncoder: String? = nil,
     audioCodec: String = "opus",
     audioEnabled: Bool = true,
+    audioSource: String? = nil,
+    audioDup: Bool = false,
     controlEnabled: Bool = true,
     maxSize: Int = 0,
     displayId: Int = 0,
@@ -50,6 +56,8 @@ public struct ScrcpyOptions: Sendable {
     self.videoEncoder = videoEncoder
     self.audioCodec = audioCodec
     self.audioEnabled = audioEnabled
+    self.audioSource = audioSource
+    self.audioDup = audioDup
     self.controlEnabled = controlEnabled
     self.maxSize = maxSize
     self.displayId = displayId
@@ -74,6 +82,10 @@ public struct ScrcpyOptions: Sendable {
       "raw_stream=false",
     ]
     if let videoEncoder { args.append("video_encoder=\(videoEncoder)") }
+    if audioEnabled {
+      if let audioSource, !audioSource.isEmpty { args.append("audio_source=\(audioSource)") }
+      if audioDup { args.append("audio_dup=true") }
+    }
     if maxSize > 0 { args.append("max_size=\(maxSize)") }
     if let nd = newDisplay { args.append("new_display=\(nd)") }
     if let ms = screenOffTimeoutMs { args.append("screen_off_timeout=\(ms)") }

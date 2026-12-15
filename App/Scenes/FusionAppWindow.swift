@@ -1,10 +1,12 @@
 import AppKit
+import ADBKit
 import SwiftUI
 import CoreVideo
 import CoreMedia
 import FusionEngine
 import MirrorEngine
 import ScrcpyClient
+import SharedModels
 
 /// How a desktop-mode window forwards the Mac mouse. Read when the window attaches to its session.
 enum DesktopMouseInput: String {
@@ -33,6 +35,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   let appLabel: String
 
   private(set) var fusion: FusionSession?
+  var deviceSerial: String?
+  private let adb = ADBClient()
   private var hasSetInitialFrame = false
   private var currentDeviceSize: CGSize = .zero
   private var isPinned = false
@@ -88,6 +92,52 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
     }
     renderer.onFrame = { [weak self] buffer, pts in
       self?.recorder.append(pixelBuffer: buffer, pts: pts)
+    }
+
+    eventView.onDragHoverChanged = { [weak self] hovering in
+      self?.statusModel.isDropHovered = hovering
+    }
+    eventView.onDropFiles = { [weak self] urls in
+      self?.handleDroppedFiles(urls)
+    }
+  }
+
+  private func handleDroppedFiles(_ urls: [URL]) {
+    guard let serial = deviceSerial else { return }
+    Task {
+      for url in urls {
+        let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if ext == "apk" || ext == "xapk" {
+          statusModel.transferStatus = String(localized: "Installing \(name)…")
+          do {
+            guard let adbBin = try ResourceLocator.scrcpyResources().adbBinary else {
+              throw DroidMirroringError.adbProtocol("adb binary missing")
+            }
+            let installer = ADBInstaller(adbBinary: adbBin)
+            let pkg = try await installer.install(localURL: url, serial: serial)
+            statusModel.transferStatus = String(localized: "Installed \(pkg ?? name)")
+          } catch {
+            statusModel.transferStatus = String(localized: "Install failed: \(name)")
+          }
+        } else {
+          statusModel.transferStatus = String(localized: "Sending \(name)…")
+          do {
+            let conn = try await adb.openSyncTransport(serial: serial)
+            let sync = SyncSession(connection: conn)
+            let remote = "/sdcard/Download/\(name)"
+            try await sync.send(url, to: remote)
+            try? await sync.quit()
+            let escaped = remote.replacingOccurrences(of: "'", with: "'\\''")
+            _ = try? await adb.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://\(escaped)'", serial: serial)
+            statusModel.transferStatus = String(localized: "Sent \(name) → Downloads")
+          } catch {
+            statusModel.transferStatus = String(localized: "Send failed: \(name)")
+          }
+        }
+      }
+      try? await Task.sleep(nanoseconds: 2_500_000_000)
+      statusModel.transferStatus = nil
     }
   }
 
@@ -369,6 +419,8 @@ final class FusionStatusModel: ObservableObject {
   @Published var resolution: String = ""
   /// Set only in UHID mouse mode.
   @Published var mouseHint: String?
+  @Published var isDropHovered: Bool = false
+  @Published var transferStatus: String?
 }
 
 /// Vertical stack: Metal mirror view on top, a thin status footer at the bottom.
@@ -380,8 +432,16 @@ private struct FusionWindowContent: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      MirrorViewHost(view: mirror)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      ZStack {
+        MirrorViewHost(view: mirror)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if status.isDropHovered {
+          RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(Color.accentColor, lineWidth: 3)
+            .background(Color.accentColor.opacity(0.10))
+            .allowsHitTesting(false)
+        }
+      }
       Divider()
       HStack(spacing: 8) {
         Image(systemName: "display").foregroundStyle(.tint)
@@ -396,7 +456,11 @@ private struct FusionWindowContent: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
-        if let hint = status.mouseHint {
+        if let transfer = status.transferStatus {
+          Label(transfer, systemImage: "arrow.up.doc")
+            .font(.caption)
+            .foregroundStyle(.tint)
+        } else if let hint = status.mouseHint {
           Label(hint, systemImage: "computermouse")
             .font(.caption)
             .foregroundStyle(.secondary)

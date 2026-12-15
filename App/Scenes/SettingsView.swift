@@ -373,7 +373,8 @@ private struct MirrorPage: View {
   @AppStorage("mirror.codec") private var codec = "h265"
   @AppStorage("mirror.bitrate") private var bitrate = 4
   @AppStorage("mirror.maxFps") private var maxFps = 60
-  @AppStorage("mirror.audioOutput") private var audioOutput = "mac"  // "mac" | "phone" | "none"
+  @AppStorage("mirror.audioOutput") private var audioOutput = "mac"  // "mac" | "both" | "phone" | "none"
+  @AppStorage("mirror.audioSource") private var audioSource = "auto" // "auto" | "output" | "playback" | "mic"
   @AppStorage(DesktopMouseInput.defaultsKey) private var desktopMouseInput = DesktopMouseInput.fallback.rawValue
 
   private struct Preset: Identifiable {
@@ -490,9 +491,28 @@ private struct MirrorPage: View {
         SectionLabel("Sound plays on")
         HStack(spacing: 10) {
           audioChoice("mac", title: "Mac", symbol: "speaker.wave.2.fill")
+          audioChoice("both", title: "Both", symbol: "hifispeaker.2.fill")
           audioChoice("phone", title: "Phone", symbol: "iphone")
           audioChoice("none", title: "Mute", symbol: "speaker.slash.fill")
         }
+      }
+
+      SettingsCard("Audio capture") {
+        HStack {
+          Text("Audio source").font(.system(size: 13))
+          Spacer()
+          Picker("Audio source", selection: $audioSource) {
+            Text("Auto").tag("auto")
+            Text("Output").tag("output")
+            Text("Playback").tag("playback")
+            Text("Microphone").tag("mic")
+          }
+          .labelsHidden()
+          .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .help("Use Playback for dual audio (Both) or devices without standard speaker HAL.")
       }
 
       SettingsCard("Desktop mode") {
@@ -534,6 +554,7 @@ private struct PhonePage: View {
   @AppStorage("mirror.autoScreenOff") private var autoScreenOff = true
   @AppStorage("mirror.keepAwake") private var keepAwake = true
   @AppStorage("mirror.clipboardSync") private var clipboardSync = true
+  @AppStorage(NotificationBridge.defaultsKey) private var notificationSync = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -548,6 +569,11 @@ private struct PhonePage: View {
       SettingsCard("Clipboard") {
         ToggleRow(title: "Sync clipboard with phone", symbol: "doc.on.clipboard.fill",
                   tint: Palette.teal, isOn: $clipboardSync)
+      }
+      SettingsCard("Notifications") {
+        ToggleRow(title: "Forward phone notifications to Mac",
+                  subtitle: "Click a macOS notification to open that app in the mirror window.",
+                  symbol: "bell.badge.fill", tint: Palette.accent, isOn: $notificationSync)
       }
     }
   }

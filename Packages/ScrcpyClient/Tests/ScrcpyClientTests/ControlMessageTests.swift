@@ -31,4 +31,26 @@ final class ControlMessageTests: XCTestCase {
     let bytes = ControlMessage.uhidInput(id: 2, data: Data([1, 2, 3])).serialize()
     XCTAssertEqual(bytes, Data([13, 0, 2, 0, 3, 1, 2, 3]))
   }
+
+  func test_touch_actionButtonAndButtonsWireLayout() {
+    // Wire layout: [type:1][action:1][pointerId:8][x:4][y:4][w:2][h:2][pressure:2][actionButton:4][buttons:4] = 32 bytes
+    let hover = ControlMessage.touch(action: .hoverMove, x: 100, y: 200, screenWidth: 1080, screenHeight: 2400, pressure: 0).serialize()
+    XCTAssertEqual(hover.count, 32)
+    XCTAssertEqual(hover[0], ControlMessageType.injectTouchEvent.rawValue)
+    XCTAssertEqual(hover[1], TouchAction.hoverMove.rawValue)
+    // actionButton (bytes 24..27) and buttons (bytes 28..31) must both be 0 on hoverMove
+    XCTAssertEqual(hover[24..<28], Data([0, 0, 0, 0]))
+    XCTAssertEqual(hover[28..<32], Data([0, 0, 0, 0]))
+
+    let up = ControlMessage.touch(action: .up, x: 100, y: 200, screenWidth: 1080, screenHeight: 2400, pressure: 0, actionButton: .primary, buttons: []).serialize()
+    // On ACTION_UP: actionButton = primary (1), buttons = 0 (released)
+    XCTAssertEqual(up[24..<28], Data([0, 0, 0, 1]))
+    XCTAssertEqual(up[28..<32], Data([0, 0, 0, 0]))
+  }
+
+  func test_panelAndStartAppMessages() {
+    XCTAssertEqual(ControlMessage.expandNotificationPanel().serialize(), Data([5]))
+    XCTAssertEqual(ControlMessage.collapsePanels().serialize(), Data([7]))
+    XCTAssertEqual(ControlMessage.startApp("com.example").serialize(), Data([16, 11]) + Data("com.example".utf8))
+  }
 }

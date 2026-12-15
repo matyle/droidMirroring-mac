@@ -37,4 +37,19 @@ final class ScrcpyOptionsTests: XCTestCase {
     let args = ScrcpyOptions(videoEncoder: "c2.android.avc.encoder").serverArgs(scid: "1")
     XCTAssertTrue(args.contains("video_encoder=c2.android.avc.encoder"))
   }
+
+  func test_serverArgs_audioSourceAndDup() {
+    let defaultArgs = ScrcpyOptions().serverArgs(scid: "1")
+    XCTAssertFalse(defaultArgs.contains(where: { $0.hasPrefix("audio_source=") }))
+    XCTAssertFalse(defaultArgs.contains("audio_dup=true"))
+
+    let dupArgs = ScrcpyOptions(audioEnabled: true, audioSource: "playback", audioDup: true).serverArgs(scid: "1")
+    XCTAssertTrue(dupArgs.contains("audio_source=playback"))
+    XCTAssertTrue(dupArgs.contains("audio_dup=true"))
+
+    // When audio is disabled, audio_source and audio_dup must not be emitted.
+    let disabledArgs = ScrcpyOptions(audioEnabled: false, audioSource: "playback", audioDup: true).serverArgs(scid: "1")
+    XCTAssertFalse(disabledArgs.contains("audio_source=playback"))
+    XCTAssertFalse(disabledArgs.contains("audio_dup=true"))
+  }
 }

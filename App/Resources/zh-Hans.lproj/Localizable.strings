@@ -204,3 +204,23 @@
 "Mouse (UHID, experimental)" = "鼠标（UHID，实验性）";
 "Mouse captured · press left ⌘ or ⌥ to release" = "鼠标已锁定 · 按左 ⌘ 或 ⌥ 释放";
 "Click inside to control with the mouse" = "点击画面即可用鼠标操作";
+
+
+/* v1.7.0 — audio dup/source, drag & drop, notifications, quick controls, auto-reconnect */
+"Both" = "双端";
+"Audio capture" = "音频采集";
+"Audio source" = "音频来源";
+"Auto" = "自动";
+"Output" = "系统输出";
+"Playback" = "应用播放";
+"Microphone" = "麦克风";
+"Use Playback for dual audio (Both) or devices without standard speaker HAL." = "开启「双端」播放或无标准扬声器 HAL 的设备建议使用「应用播放」。";
+"Alerts" = "通知栏";
+"Vol +" = "音量+";
+"Vol −" = "音量−";
+"Notifications" = "通知";
+"Forward phone notifications to Mac" = "将手机通知同步到 Mac";
+"Click a macOS notification to open that app in the mirror window." = "点击 Mac 通知即可在镜像窗口直接打开对应应用。";
+"Drop to send to Downloads or install APK" = "松开以发送到下载目录或安装 APK";
+"Reconnected" = "已重新连接";
+"Disconnected — reconnect your phone to resume" = "连接已断开，请重新连接手机";

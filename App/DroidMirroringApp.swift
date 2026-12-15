@@ -2,7 +2,9 @@ import SwiftUI
 import AppKit
 import Combine
 import os
+import UserNotifications
 import DeviceDiscovery
+import ScrcpyClient
 import SharedModels
 
 @main
@@ -102,7 +104,7 @@ enum WindowID {
 /// Holds the singleton `DeviceMonitor`, wires Combine → SessionCoordinator
 /// auto-mirror, and intercepts Quit + Dock-icon-reopen.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
   let monitor: DeviceMonitor = DeviceMonitor(
     adbBinary: Bundle.main.url(forResource: "adb", withExtension: nil)
   )
@@ -113,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     // app is running until they spot the menu bar item. The Dock icon also
     // gives us a proper "click to reopen" target.
     NSApp.setActivationPolicy(.regular)
+    UNUserNotificationCenter.current().delegate = self
 
     monitor.start()
     Task { [monitor] in
@@ -171,5 +174,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   @objc func openPairing(_ sender: Any?) {
     // Routed via the responder chain so MenuBarContent / PairingWindow can
     // bind to it via @Environment(\.openWindow).
+  }
+
+  // MARK: UNUserNotificationCenterDelegate
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    [.banner, .sound]
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse
+  ) async {
+    let info = response.notification.request.content.userInfo
+    let serial = info["serial"] as? String
+    let pkg = info["packageName"] as? String
+    await MainActor.run {
+      NSApp.activate(ignoringOtherApps: true)
+      guard let serial else { return }
+      if let win = NSApp.windows.first(where: {
+        ($0.windowController as? MirrorWindowController)?.deviceSerial == serial
+      }), let controller = win.windowController as? MirrorWindowController {
+        win.makeKeyAndOrderFront(nil)
+        if let pkg, !pkg.isEmpty {
+          Task {
+            if let writer = await controller.session.control {
+              try? await writer.send(.startApp(pkg))
+            }
+          }
+        }
+      }
+    }
   }
 }

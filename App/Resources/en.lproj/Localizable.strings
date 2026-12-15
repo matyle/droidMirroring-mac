@@ -161,3 +161,23 @@
 "Mouse (UHID, experimental)" = "Mouse (UHID, experimental)";
 "Mouse captured · press left ⌘ or ⌥ to release" = "Mouse captured · press left ⌘ or ⌥ to release";
 "Click inside to control with the mouse" = "Click inside to control with the mouse";
+
+
+/* v1.7.0 — audio dup/source, drag & drop, notifications, quick controls, auto-reconnect */
+"Both" = "Both";
+"Audio capture" = "Audio capture";
+"Audio source" = "Audio source";
+"Auto" = "Auto";
+"Output" = "Output";
+"Playback" = "Playback";
+"Microphone" = "Microphone";
+"Use Playback for dual audio (Both) or devices without standard speaker HAL." = "Use Playback for dual audio (Both) or devices without standard speaker HAL.";
+"Alerts" = "Alerts";
+"Vol +" = "Vol +";
+"Vol −" = "Vol −";
+"Notifications" = "Notifications";
+"Forward phone notifications to Mac" = "Forward phone notifications to Mac";
+"Click a macOS notification to open that app in the mirror window." = "Click a macOS notification to open that app in the mirror window.";
+"Drop to send to Downloads or install APK" = "Drop to send to Downloads or install APK";
+"Reconnected" = "Reconnected";
+"Disconnected — reconnect your phone to resume" = "Disconnected — reconnect your phone to resume";
