@@ -2,6 +2,13 @@
 
 All notable changes to DroidMirroring will be documented in this file.
 
+## [v1.6.2] - 2026-12-15
+
+### 修复
+- **镜像时 Mac 端无声（#23）**：修复 `AudioRenderer` 在 Opus 解码回调中误返回 EOF（`noErr` + 0 packets），导致 macOS AudioToolbox 解码器在首包后锁死、后续音频全部静默的问题
+- **Mac 播放音频时误静音手机媒体音量（#23）**：不再在 Mac 音频模式下将手机媒体音量设为 0，避免 Pixel / AOSP 设备上 `REMOTE_SUBMIX` 采集到全静音数据
+- 停止镜像会话时不再误报 `audio loop error (Code=3)`，并将音频渲染器的错误日志接入 `os.Logger` 以便排查
+
 ## [v1.6.1] - 2026-12-09
 
 ### 改进
