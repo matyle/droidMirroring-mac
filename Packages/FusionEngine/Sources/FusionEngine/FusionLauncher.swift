@@ -101,6 +101,7 @@ public actor FusionLauncher {
       audioEnabled: false,
       controlEnabled: true,
       newDisplay: "\(w)x\(h)/\(dpi)",
+      flexDisplay: true,
       // No phone keyboard on this display: the Mac's input method composes the text
       // (MirrorEventView), which reaches the app as hardware keys or a paste.
       displayImePolicy: "hide"

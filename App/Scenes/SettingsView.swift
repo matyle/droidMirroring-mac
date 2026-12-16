@@ -574,6 +574,11 @@ private struct PhonePage: View {
         ToggleRow(title: "Forward phone notifications to Mac",
                   subtitle: "Click a macOS notification to open that app in the mirror window.",
                   symbol: "bell.badge.fill", tint: Palette.accent, isOn: $notificationSync)
+          .onChange(of: notificationSync) { _, enabled in
+            if enabled {
+              Task { _ = await NotificationBridge.requestAuthorization() }
+            }
+          }
       }
     }
   }

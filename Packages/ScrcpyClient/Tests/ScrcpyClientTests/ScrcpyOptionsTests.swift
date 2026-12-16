@@ -52,4 +52,24 @@ final class ScrcpyOptionsTests: XCTestCase {
     XCTAssertFalse(disabledArgs.contains("audio_source=playback"))
     XCTAssertFalse(disabledArgs.contains("audio_dup=true"))
   }
+
+  func test_serverArgs_flexDisplayAndCameraMode() {
+    let flexArgs = ScrcpyOptions(newDisplay: "1920x1080/180", flexDisplay: true).serverArgs(scid: "1")
+    XCTAssertTrue(flexArgs.contains("flex_display=true"))
+
+    let camArgs = ScrcpyOptions(
+      videoCodec: "h264",
+      videoSource: "camera",
+      cameraFacing: "back",
+      cameraSize: "1920x1080",
+      cameraFps: 30,
+      audioEnabled: false
+    ).serverArgs(scid: "1")
+    XCTAssertTrue(camArgs.contains("video_source=camera"))
+    XCTAssertTrue(camArgs.contains("camera_facing=back"))
+    XCTAssertTrue(camArgs.contains("camera_size=1920x1080"))
+    XCTAssertTrue(camArgs.contains("camera_fps=30"))
+    XCTAssertFalse(camArgs.contains(where: { $0.hasPrefix("display_id=") }))
+    XCTAssertFalse(camArgs.contains("flex_display=true"))
+  }
 }

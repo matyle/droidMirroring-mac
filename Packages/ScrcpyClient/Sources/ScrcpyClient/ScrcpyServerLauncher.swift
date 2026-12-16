@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "com.droidmirroring.app", category: "scrcpy"
 /// scrcpy-server protocol version this client targets.
 /// Must match the bundled `scrcpy-server-v<X>.jar` in App/Resources/.
 public enum ScrcpyServerVersion {
-  public static let current = "3.3.4"
+  public static let current = "5.1"
 }
 
 public struct ScrcpyOptions: Sendable {
@@ -17,6 +17,11 @@ public struct ScrcpyOptions: Sendable {
   public var maxFps: Int
   public var videoCodec: String       // "h264" | "h265" | "av1"
   public var videoEncoder: String?    // MediaCodec name, e.g. "c2.android.avc.encoder"; nil = device default
+  /// "display" (default, omitted) or "camera" (phone camera streaming).
+  public var videoSource: String?
+  public var cameraFacing: String?    // "front" | "back" | "external"
+  public var cameraSize: String?      // e.g. "1920x1080"
+  public var cameraFps: Int?
   public var audioCodec: String       // "aac" | "opus" | "raw"
   public var audioEnabled: Bool
   /// Optional scrcpy `audio_source`: "output" | "playback" | "mic". nil = scrcpy default ("output").
@@ -27,6 +32,8 @@ public struct ScrcpyOptions: Sendable {
   public var maxSize: Int             // 0 = native
   public var displayId: Int           // 0 = default; foldables: pick the active panel
   public var newDisplay: String?      // "1920x1080/180" for Fusion freeform
+  /// scrcpy 4.0+: allows resizing the virtual display dynamically via `TYPE_RESIZE_DISPLAY`.
+  public var flexDisplay: Bool
   /// Device `screen_off_timeout` (ms) for the session's lifetime; the server's
   /// cleanup process restores the previous value when the session ends. nil = untouched.
   public var screenOffTimeoutMs: Int?
@@ -39,6 +46,10 @@ public struct ScrcpyOptions: Sendable {
     maxFps: Int = 60,
     videoCodec: String = "h265",
     videoEncoder: String? = nil,
+    videoSource: String? = nil,
+    cameraFacing: String? = nil,
+    cameraSize: String? = nil,
+    cameraFps: Int? = nil,
     audioCodec: String = "opus",
     audioEnabled: Bool = true,
     audioSource: String? = nil,
@@ -47,6 +58,7 @@ public struct ScrcpyOptions: Sendable {
     maxSize: Int = 0,
     displayId: Int = 0,
     newDisplay: String? = nil,
+    flexDisplay: Bool = false,
     screenOffTimeoutMs: Int? = nil,
     displayImePolicy: String? = nil
   ) {
@@ -54,6 +66,10 @@ public struct ScrcpyOptions: Sendable {
     self.maxFps = maxFps
     self.videoCodec = videoCodec
     self.videoEncoder = videoEncoder
+    self.videoSource = videoSource
+    self.cameraFacing = cameraFacing
+    self.cameraSize = cameraSize
+    self.cameraFps = cameraFps
     self.audioCodec = audioCodec
     self.audioEnabled = audioEnabled
     self.audioSource = audioSource
@@ -62,34 +78,44 @@ public struct ScrcpyOptions: Sendable {
     self.maxSize = maxSize
     self.displayId = displayId
     self.newDisplay = newDisplay
+    self.flexDisplay = flexDisplay
     self.screenOffTimeoutMs = screenOffTimeoutMs
     self.displayImePolicy = displayImePolicy
   }
 
   func serverArgs(scid: String) -> [String] {
+    let isCamera = videoSource == "camera"
     var args: [String] = [
       "scid=\(scid)",
       "log_level=info",
       "video_codec=\(videoCodec)",
       "video_bit_rate=\(videoBitRate)",
-      "max_fps=\(maxFps)",
       "audio=\(audioEnabled ? "true" : "false")",
       "audio_codec=\(audioCodec)",
       "control=\(controlEnabled ? "true" : "false")",
-      "display_id=\(displayId)",
       "tunnel_forward=false",
       "cleanup=true",
       "raw_stream=false",
     ]
+    if isCamera {
+      args.append("video_source=camera")
+      if let cameraFacing, !cameraFacing.isEmpty { args.append("camera_facing=\(cameraFacing)") }
+      if let cameraSize, !cameraSize.isEmpty { args.append("camera_size=\(cameraSize)") }
+      if let cameraFps, cameraFps > 0 { args.append("camera_fps=\(cameraFps)") }
+    } else {
+      args.append("max_fps=\(maxFps)")
+      args.append("display_id=\(displayId)")
+      if maxSize > 0 { args.append("max_size=\(maxSize)") }
+      if let nd = newDisplay { args.append("new_display=\(nd)") }
+      if flexDisplay { args.append("flex_display=true") }
+      if let ms = screenOffTimeoutMs { args.append("screen_off_timeout=\(ms)") }
+      if let policy = displayImePolicy { args.append("display_ime_policy=\(policy)") }
+    }
     if let videoEncoder { args.append("video_encoder=\(videoEncoder)") }
     if audioEnabled {
       if let audioSource, !audioSource.isEmpty { args.append("audio_source=\(audioSource)") }
       if audioDup { args.append("audio_dup=true") }
     }
-    if maxSize > 0 { args.append("max_size=\(maxSize)") }
-    if let nd = newDisplay { args.append("new_display=\(nd)") }
-    if let ms = screenOffTimeoutMs { args.append("screen_off_timeout=\(ms)") }
-    if let policy = displayImePolicy { args.append("display_ime_policy=\(policy)") }
     return args
   }
 }
@@ -287,12 +313,13 @@ public actor ScrcpyServerLauncher {
 
   // MARK: video metadata
 
-  /// scrcpy 3.x video socket starts with:
+  /// scrcpy 4.x / 5.x video socket starts with:
   ///   64 bytes: device name (null-padded UTF-8)
-  ///   4 bytes:  codec id (FourCC, big-endian, e.g. "h264")
-  ///   4 bytes:  width (big-endian u32)
-  ///   4 bytes:  height (big-endian u32)
-  /// No dummy byte (that was a scrcpy 2.x relic).
+  ///   4 bytes:  codec id (FourCC, big-endian, e.g. "h264"; 0/1 = disabled)
+  ///   12 bytes: initial session meta packet:
+  ///     bytes 0-3 : flags (bit 31 = PACKET_FLAG_SESSION, bit 0 = isClientResize)
+  ///     bytes 4-7 : width (big-endian u32)
+  ///     bytes 8-11: height (big-endian u32)
   private struct VideoMetadata {
     let deviceName: String
     let codecId: UInt32
@@ -306,9 +333,13 @@ public actor ScrcpyServerLauncher {
       .trimmingCharacters(in: CharacterSet(charactersIn: "\0")) ?? ""
     let codecId = try await readUInt32(conn)
     // Codec id 0 / 1 means the server disabled the stream instead of sending a header:
-    // https://github.com/Genymobile/scrcpy/blob/v3.3.4/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+    // https://github.com/Genymobile/scrcpy/blob/v5.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
     if codecId == 0 || codecId == 1 {
       throw DroidMirroringError.scrcpyProtocol("scrcpy-server disabled the video stream (code \(codecId))")
+    }
+    let sessionFlags = try await readUInt32(conn)
+    guard (sessionFlags & 0x8000_0000) != 0 else {
+      throw DroidMirroringError.scrcpyProtocol("expected initial video session meta packet (got flags=0x\(String(sessionFlags, radix: 16)))")
     }
     let width = try await readUInt32(conn)
     let height = try await readUInt32(conn)

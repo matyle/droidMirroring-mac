@@ -33,6 +33,9 @@ public final class MirrorSession: @unchecked Sendable {
   public private(set) var audioEnabled: Bool = false
   /// Invoked when the video stream terminates unexpectedly while `.streaming`.
   public var onUnexpectedDisconnect: (@Sendable (String) -> Void)?
+  /// Invoked when scrcpy-server emits a mid-stream session meta packet (e.g.
+  /// phone rotation or Flex Virtual Display resize).
+  public var onSessionResize: (@Sendable (_ width: UInt32, _ height: UInt32, _ isClientResize: Bool) -> Void)?
 
   /// Pause audio playback on the Mac side.  scrcpy still streams audio packets;
   /// they are silently dropped until `resumeAudio()` is called.
@@ -179,6 +182,12 @@ public final class MirrorSession: @unchecked Sendable {
     while !Task.isCancelled {
       do {
         let frame = try await stream.nextFrame()
+        if let newSize = frame.sessionSize {
+          self.dimensions = newSize
+          decoder.reset()
+          onSessionResize?(newSize.width, newSize.height, frame.isClientResize)
+          continue
+        }
         let pts = CMTime(value: CMTimeValue(frame.pts), timescale: 1_000_000)
         try decoder.feed(packet: frame.payload, pts: pts, isConfig: frame.isConfig)
       } catch is CancellationError {

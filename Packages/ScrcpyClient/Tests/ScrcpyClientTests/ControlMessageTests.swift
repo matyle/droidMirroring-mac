@@ -53,4 +53,14 @@ final class ControlMessageTests: XCTestCase {
     XCTAssertEqual(ControlMessage.collapsePanels().serialize(), Data([7]))
     XCTAssertEqual(ControlMessage.startApp("com.example").serialize(), Data([16, 11]) + Data("com.example".utf8))
   }
+
+  func test_scrcpy51CameraAndFlexDisplayMessages() {
+    XCTAssertEqual(ControlMessage.cameraSetTorch(true).serialize(), Data([18, 1]))
+    XCTAssertEqual(ControlMessage.cameraSetTorch(false).serialize(), Data([18, 0]))
+    XCTAssertEqual(ControlMessage.cameraZoomIn().serialize(), Data([19]))
+    XCTAssertEqual(ControlMessage.cameraZoomOut().serialize(), Data([20]))
+    // resizeDisplay(1920, 1080) -> [21, 0x07, 0x80, 0x04, 0x38]
+    XCTAssertEqual(ControlMessage.resizeDisplay(width: 1920, height: 1080).serialize(), Data([21, 0x07, 0x80, 0x04, 0x38]))
+    XCTAssertEqual(ControlMessage.scanFile("/a").serialize(), Data([22, 0, 0, 0, 2]) + Data("/a".utf8))
+  }
 }

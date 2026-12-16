@@ -53,6 +53,7 @@ final class SessionCoordinator: ObservableObject {
   private var mirrorWindows: [String: MirrorWindowController] = [:]
   private var filesWindows: [String: FilesWindowController] = [:]
   private var fusionWindows: [String: FusionAppWindowController] = [:]
+  private var cameraWindows: [String: CameraWindowController] = [:]
   private var freeformActivators: [String: FreeformActivator] = [:]
   private var freeformTokens: [String: ActivationToken] = [:]
   private var activePanel: [String: (id: Int, width: Int, height: Int, rotation: Int)] = [:]
@@ -283,6 +284,33 @@ final class SessionCoordinator: ObservableObject {
     alert.runModal()
     mirrorWindows[device.id]?.close()
     mirrorWindows[device.id] = nil
+  }
+
+  func openCamera(for device: Device) async {
+    trustDevice(device.id)
+    if let existing = cameraWindows[device.id] {
+      existing.window?.makeKeyAndOrderFront(nil)
+      return
+    }
+    let controller: CameraWindowController
+    do {
+      controller = try CameraWindowController(device: device)
+    } catch {
+      NSAlert(error: error).runModal()
+      return
+    }
+    controller.onClose = { [weak self] in
+      self?.cameraWindows.removeValue(forKey: device.id)
+    }
+    cameraWindows[device.id] = controller
+    controller.showWindow(nil)
+    do {
+      try await controller.startStream()
+    } catch {
+      NSAlert(error: error).runModal()
+      controller.close()
+      cameraWindows.removeValue(forKey: device.id)
+    }
   }
 
   func openFiles(for device: Device) {

@@ -58,4 +58,34 @@ final class NotificationParserTests: XCTestCase {
     XCTAssertEqual(deliverable[0].title, "Bob")
     XCTAssertEqual(deliverable[0].text, "Long message body")
   }
+
+  func test_parseDeliverable_parsesInlineFlagsAndStopsBeforeHistory() {
+    let sample = """
+      Notification List:
+        NotificationRecord(0x1: pkg=com.tencent.mm user=UserHandle{0} id=1 tag=null key=0|com.tencent.mm|1|null|10100: Notification(channel=msg flags=0x10))
+          extras={
+            android.title=String (WeChat)
+            android.text=String (Hello)
+          }
+        NotificationRecord(0x2: pkg=com.tencent.mm user=UserHandle{0} id=2 tag=null key=0|com.tencent.mm|2|null|10100: Notification(channel=fg flags=0x42))
+          extras={
+            android.title=String (Running)
+            android.text=String (Foreground)
+          }
+      Notification History:
+        NotificationRecord(0x3: pkg=com.tencent.mm user=UserHandle{0} id=3 tag=null key=0|com.tencent.mm|3|null|10100: Notification(channel=msg flags=0x10))
+          extras={
+            android.title=String (Old)
+            android.text=String (History)
+          }
+    """
+
+    let deliverable = NotificationParser.parseDeliverable(sample)
+    XCTAssertEqual(deliverable.count, 1)
+    XCTAssertEqual(deliverable[0].title, "WeChat")
+    XCTAssertEqual(deliverable[0].text, "Hello")
+    // Verify fingerprint changes when message text updates on the same key.
+    let updated = AndroidNotification(key: deliverable[0].key, packageName: deliverable[0].packageName, title: "WeChat", text: "New message")
+    XCTAssertNotEqual(deliverable[0].contentFingerprint, updated.contentFingerprint)
+  }
 }

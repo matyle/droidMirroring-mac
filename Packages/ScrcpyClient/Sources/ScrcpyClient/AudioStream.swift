@@ -38,14 +38,15 @@ public enum AudioCodec: Sendable, Equatable {
 }
 
 /// One audio packet from scrcpy-server.
-/// Header layout matches the video framing (12 bytes, big-endian):
-///   bits 63-62 : flags (bit 63 = CONFIG, bit 62 = KEY_FRAME)
-///   bits 61-0  : PTS in microseconds
+/// Header layout matches the video framing (12 bytes, big-endian, scrcpy 4.x / 5.x):
+///   bit 62     : CONFIG
+///   bit 61     : KEY_FRAME
+///   bits 60-0  : PTS in microseconds
 ///   bytes 8-11 : payload size (u32)
 public struct AudioFrame: Sendable {
-  public static let configFlag: UInt64 = 1 << 63
-  public static let keyFrameFlag: UInt64 = 1 << 62
-  public static let ptsMask: UInt64 = 0x3FFF_FFFF_FFFF_FFFF
+  public static let configFlag: UInt64   = 1 << 62
+  public static let keyFrameFlag: UInt64 = 1 << 61
+  public static let ptsMask: UInt64      = 0x1FFF_FFFF_FFFF_FFFF
 
   public let pts: UInt64
   public let isConfig: Bool

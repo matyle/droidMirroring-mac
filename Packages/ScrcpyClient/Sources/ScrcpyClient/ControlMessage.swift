@@ -1,7 +1,7 @@
 import Foundation
 import SharedModels
 
-/// Wire ids from scrcpy-server 3.1 `ControlMessage.TYPE_*` (unchanged through 3.3.4).
+/// Wire ids from scrcpy-server 5.1 `ControlMessage.TYPE_*`.
 public enum ControlMessageType: UInt8, Sendable {
   case injectKeycode = 0; case injectText = 1; case injectTouchEvent = 2
   case injectScrollEvent = 3; case backOrScreenOn = 4; case expandNotificationPanel = 5
@@ -9,6 +9,8 @@ public enum ControlMessageType: UInt8, Sendable {
   case setClipboard = 9; case setScreenPowerMode = 10; case rotateDevice = 11
   case uhidCreate = 12; case uhidInput = 13; case uhidDestroy = 14
   case openHardKeyboardSettings = 15; case startApp = 16; case resetVideo = 17
+  case cameraSetTorch = 18; case cameraZoomIn = 19; case cameraZoomOut = 20
+  case resizeDisplay = 21; case scanFile = 22
 }
 
 public enum KeyEventAction: UInt8, Sendable { case down = 0; case up = 1 }
@@ -38,6 +40,30 @@ public extension ControlMessage {
     var p = Data([UInt8(bytes.count)])
     p.append(bytes)
     return ControlMessage(type: .startApp, payload: p)
+  }
+  static func cameraSetTorch(_ on: Bool) -> ControlMessage {
+    ControlMessage(type: .cameraSetTorch, payload: Data([on ? 1 : 0]))
+  }
+  static func cameraZoomIn() -> ControlMessage {
+    ControlMessage(type: .cameraZoomIn, payload: Data())
+  }
+  static func cameraZoomOut() -> ControlMessage {
+    ControlMessage(type: .cameraZoomOut, payload: Data())
+  }
+  /// scrcpy 4.0+ Flex Virtual Display resize: [width:BE16][height:BE16].
+  static func resizeDisplay(width: UInt16, height: UInt16) -> ControlMessage {
+    var p = Data()
+    p.appendBE(UInt16: width)
+    p.appendBE(UInt16: height)
+    return ControlMessage(type: .resizeDisplay, payload: p)
+  }
+  /// scrcpy 5.1+ media scanner trigger: [len:BE32][utf8_path].
+  static func scanFile(_ path: String) -> ControlMessage {
+    let b = Data(path.utf8)
+    var p = Data()
+    p.appendBE(UInt32: UInt32(b.count))
+    p.append(b)
+    return ControlMessage(type: .scanFile, payload: p)
   }
 
   // UHID

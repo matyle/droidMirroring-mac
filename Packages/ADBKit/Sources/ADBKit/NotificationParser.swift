@@ -9,6 +9,12 @@ public struct AndroidNotification: Sendable, Equatable {
   public let isOngoing: Bool
   public let isGroupSummary: Bool
 
+  /// Stable fingerprint that changes when an app updates an existing notification
+  /// in-place (e.g. WeChat / WhatsApp reusing the same `key` for new messages).
+  public var contentFingerprint: String {
+    "\(key)\u{0}\(title)\u{0}\(text)"
+  }
+
   public init(
     key: String,
     packageName: String,
@@ -41,10 +47,12 @@ public enum NotificationParser {
     "com.android.shell",
   ]
 
-  /// Parse all `NotificationRecord` blocks from a raw `dumpsys notification` dump.
+  /// Parse active `NotificationRecord` blocks from a raw `dumpsys notification` dump.
+  /// Stops before historical / snoozed sections if `Notification List:` is present.
   public static func parse(_ dump: String) -> [AndroidNotification] {
     var results: [AndroidNotification] = []
     var inRecord = false
+    var sawActiveListHeader = false
     var currentKey = ""
     var currentPkg = ""
     var title = ""
@@ -69,6 +77,21 @@ public enum NotificationParser {
     for rawLine in dump.split(separator: "\n", omittingEmptySubsequences: false) {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
 
+      if line == "Notification List:" || line.hasPrefix("Notification List:") {
+        sawActiveListHeader = true
+        continue
+      }
+      if sawActiveListHeader && (
+        line.hasPrefix("Snoozed notifications:")
+        || line.hasPrefix("Notification History:")
+        || line.hasPrefix("mArchive:")
+        || line.hasPrefix("Zen Mode:")
+      ) {
+        flush()
+        inRecord = false
+        break
+      }
+
       if line.hasPrefix("NotificationRecord(") {
         flush()
         inRecord = true
@@ -76,18 +99,14 @@ public enum NotificationParser {
         currentPkg = extractToken(after: "pkg=", in: line) ?? ""
         title = ""
         text = ""
-        flags = 0
+        flags = extractFlags(in: line) ?? 0
         continue
       }
 
       guard inRecord else { continue }
 
-      if line.hasPrefix("flags=0x") || line.hasPrefix("flags=") {
-        if let hexStr = extractToken(after: "flags=0x", in: line), let v = UInt32(hexStr, radix: 16) {
-          flags = v
-        } else if let decStr = extractToken(after: "flags=", in: line), let v = UInt32(decStr) {
-          flags = v
-        }
+      if let f = extractFlags(in: line), flags == 0 {
+        flags = f
       } else if line.hasPrefix("android.title=") {
         if let val = extractExtraValue(from: line, prefix: "android.title=") {
           title = val
@@ -104,6 +123,16 @@ public enum NotificationParser {
     }
     flush()
     return results
+  }
+
+  private static func extractFlags(in line: String) -> UInt32? {
+    if let hexStr = extractToken(after: "flags=0x", in: line), let v = UInt32(hexStr, radix: 16) {
+      return v
+    }
+    if line.hasPrefix("flags="), let decStr = extractToken(after: "flags=", in: line), let v = UInt32(decStr) {
+      return v
+    }
+    return nil
   }
 
   /// Filter parsed notifications down to user-facing alerts suitable for macOS.

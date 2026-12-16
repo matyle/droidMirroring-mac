@@ -224,3 +224,11 @@
 "Drop to send to Downloads or install APK" = "松开以发送到下载目录或安装 APK";
 "Reconnected" = "已重新连接";
 "Disconnected — reconnect your phone to resume" = "连接已断开，请重新连接手机";
+
+
+/* v1.8.0 — scrcpy 5.1, Flex Display, Camera mode */
+"Camera" = "相机";
+"Switch Camera" = "切换镜头";
+"Flashlight" = "闪光灯";
+"Zoom In" = "放大";
+"Zoom Out" = "缩小";

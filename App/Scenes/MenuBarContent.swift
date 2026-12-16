@@ -78,6 +78,7 @@ private struct MenuDeviceRow: View {
         .popover(isPresented: $showMenu, arrowEdge: .trailing) {
           VStack(alignment: .leading, spacing: 4) {
             Button { showMenu = false; Task { await SessionCoordinator.shared.startMirror(for: device) } } label: { Label("Mirror", systemImage: "rectangle.on.rectangle") }.buttonStyle(.plain)
+            Button { showMenu = false; Task { await SessionCoordinator.shared.openCamera(for: device) } } label: { Label("Camera", systemImage: "video") }.buttonStyle(.plain)
             Button { showMenu = false; SessionCoordinator.shared.openFiles(for: device) } label: { Label("Files", systemImage: "folder") }.buttonStyle(.plain)
             if device.supportsFreeform { Button { showMenu = false; Task { await SessionCoordinator.shared.openDesktop(for: device) } } label: { Label("Desktop", systemImage: "display") }.buttonStyle(.plain) }
           }

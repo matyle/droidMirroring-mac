@@ -47,6 +47,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   /// Single ordered path to the control socket; HID button reports must not overtake each other.
   private var controlQueue: AsyncStream<ControlMessage>.Continuation?
   private var controlPump: Task<Void, Never>?
+  private var flexResizeWorkItem: DispatchWorkItem?
   private var didClose = false
 
   init(appLabel: String) throws {
@@ -169,6 +170,37 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
 
   func windowDidResignKey(_ notification: Notification) {
     eventView.releaseMouseCapture()
+  }
+
+  func windowDidResize(_ notification: Notification) {
+    guard hasSetInitialFrame, window?.inLiveResize == false else { return }
+    scheduleFlexResize()
+  }
+
+  func windowDidEndLiveResize(_ notification: Notification) {
+    guard hasSetInitialFrame else { return }
+    scheduleFlexResize(delay: 0.05)
+  }
+
+  private func scheduleFlexResize(delay: TimeInterval = 0.25) {
+    flexResizeWorkItem?.cancel()
+    let item = DispatchWorkItem { [weak self] in
+      self?.requestFlexDisplayResize()
+    }
+    flexResizeWorkItem = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+  }
+
+  private func requestFlexDisplayResize() {
+    guard let window, let queue = controlQueue else { return }
+    let scale = window.backingScaleFactor
+    let rawW = Int((eventView.bounds.width * scale).rounded())
+    let rawH = Int((eventView.bounds.height * scale).rounded())
+    let targetW = max(320, min(4096, (rawW / 8) * 8))
+    let targetH = max(240, min(4096, (rawH / 8) * 8))
+    guard abs(targetW - Int(currentDeviceSize.width)) >= 16
+       || abs(targetH - Int(currentDeviceSize.height)) >= 16 else { return }
+    queue.yield(.resizeDisplay(width: UInt16(targetW), height: UInt16(targetH)))
   }
 
   func attach(_ session: FusionSession) async {
