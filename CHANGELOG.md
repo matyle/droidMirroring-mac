@@ -2,6 +2,16 @@
 
 All notable changes to DroidMirroring will be documented in this file.
 
+## [v1.8.0] - 2026-12-17
+
+### 新增
+- **内置 `scrcpy-server` 升级至 `5.1`**：支持 4.x/5.x 新版流帧头协议（流内无感分辨率切换与 `VTDecoder` 自动重置）及 Android 17 兼容修复
+- **桌面模式 Flex Virtual Display 动态缩放**：拖拽或平铺调整 Mac 桌面模式窗口大小后，自动按 Retina 实际像素动态调整 Android 虚拟屏分辨率
+- **手机相机投屏（Phone Camera）**：菜单栏设备菜单新增「相机」入口，支持前后镜头切换、硬件闪光灯（Torch）、放大/缩小变焦、拍照截图、录屏与窗口置顶
+
+### 修复
+- **手机通知同步到 Mac 通知中心**：修复设置开关开启后未实时生效、未主动申请系统通知权限、同 `key` 聊天消息更新被去重吞掉，以及行内 `flags` 与历史区边界解析问题
+
 ## [v1.7.0] - 2026-12-15
 
 ### 新增
