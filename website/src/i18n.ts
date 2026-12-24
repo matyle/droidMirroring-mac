@@ -1,4 +1,4 @@
-// All page copy, per language. English lives at /, Chinese at /zh/.
+// All page copy, per language. Chinese lives at /, English at /en/.
 // Strings that go through set:html may contain markup; everything else is plain text.
 
 export const langs = ["en", "zh"] as const;
@@ -16,7 +16,7 @@ export const repo = "https://github.com/matyle/droidMirroring-mac";
 // releases/latest/download/<name> redirects straight to the file; release.yml uploads this fixed name.
 export const download = `${repo}/releases/latest/download/DroidMirroring-universal.dmg`;
 
-export const homePath = (lang: Lang) => withBase(lang === "en" ? "/" : `/${lang}/`);
+export const homePath = (lang: Lang) => withBase(lang === "zh" ? "/" : `/${lang}/`);
 
 type Feature = { id: string; title: string; body: string };
 type Faq = { q: string; a: string };

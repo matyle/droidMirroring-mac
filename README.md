@@ -1,160 +1,158 @@
 <div align="center">
 
-<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="DroidMirroring icon">
+<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="DroidMirroring 图标">
 
 # DroidMirroring
 
-**Your Android phone, in a Mac window.**
-Native, low-latency mirroring and full keyboard & mouse control for Android, the way iPhone Mirroring feels on a Mac.
+**把你的 Android 手机装进 Mac 的一个窗口里。**
+原生、低延迟的 Android 屏幕镜像，键盘鼠标完整操控 —— 像 Mac 上的 iPhone 镜像一样顺手。
 
 [![Latest release](https://img.shields.io/github/v/release/matyle/droidMirroring-mac?include_prereleases&logo=github&label=release)](https://github.com/matyle/droidMirroring-mac/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/matyle/droidMirroring-mac/total?color=orange&logo=github)](https://github.com/matyle/droidMirroring-mac/releases)
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue?logo=apple)
-![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-lightgrey)
+![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-通用二进制-lightgrey)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-[**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
-[All releases](https://github.com/matyle/droidMirroring-mac/releases) ·
-[Website](https://matyle.github.io/droidMirroring-mac/) ·
-[Sponsor](#support-the-project) ·
-[中文文档](README_zh.md)
+[**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
+[历史版本](https://github.com/matyle/droidMirroring-mac/releases) ·
+[官网](https://matyle.github.io/droidMirroring-mac/) ·
+[赞赏](#赞赏支持) ·
+[English](README_en.md)
 
 <br>
 
-<a href="website/public/video/promo-en.mp4"><img src="website/public/screenshots/tour.gif" width="88%" alt="DroidMirroring in action: tapping, scrolling and swiping on a mirrored Android phone"></a>
+<a href="website/public/video/promo-zh.mp4"><img src="website/public/screenshots/zh/tour.gif" width="88%" alt="DroidMirroring 演示：在镜像的安卓手机上点击、滚动和滑动"></a>
 
-<sub>▶ <a href="website/public/video/promo-en.mp4">Watch the 40-second tour</a></sub>
+<sub>▶ <a href="website/public/video/promo-zh.mp4">观看 40 秒演示视频</a></sub>
 
 </div>
 
-## Features
+## 功能
 
 | | |
 |---|---|
-| 📱 **Real-time mirroring** | H.265 / H.264 decoded by VideoToolbox, rendered with Metal, under 80 ms latency over USB |
-| 🖥️ **Desktop mode** | Samsung DeX and the Android 14+ freeform desktop on a virtual display that resizes with the Mac window |
-| ⌨️ **Keyboard, mouse & trackpad** | Type with the Mac input method (Chinese included), click, scroll, swipe and pinch to zoom; two-way clipboard |
-| 📁 **Files & APKs** | Browse device storage, drag files onto the mirror window to send them, drop an APK to install it |
-| 🔔 **Notifications** | Phone notifications show up in the macOS Notification Center |
-| 📷 **Phone camera** | Use the phone's front or back camera in a Mac window, with zoom and torch |
-| 🔊 **Audio** | Play on the Mac, the phone or both; pick system output, an app or the microphone as the source |
-| 📡 **USB & Wi-Fi** | Plug in and go, or pair wirelessly on Android 11+; reconnects automatically after a brief drop |
-| 🎬 **Recording & screenshots** | Save the device screen to MP4 or PNG |
-| 🔀 **Universal binary** | Runs natively on Apple Silicon and Intel Macs |
+| 📱 **实时镜像** | H.265 / H.264 由 VideoToolbox 硬解、Metal 渲染，USB 下延迟低于 80 ms |
+| 🖥️ **桌面模式** | 在虚拟显示器上运行 Samsung DeX 和 Android 14+ 自由窗口桌面，分辨率随 Mac 窗口缩放 |
+| ⌨️ **键盘、鼠标、触控板** | 用 Mac 输入法直接打中文，点击、滚动、滑动、双指捏合缩放；剪贴板双向同步 |
+| 📁 **文件与 APK** | 浏览设备存储，把文件拖到镜像窗口即可传到手机，拖入 APK 直接安装 |
+| 🔔 **通知同步** | 手机通知实时出现在 macOS 通知中心 |
+| 📷 **手机相机** | 在 Mac 窗口里用手机前后摄像头，支持变焦和闪光灯 |
+| 🔊 **音频** | Mac、手机或双端播放；音源可选系统输出、单个应用或麦克风 |
+| 📡 **USB 与 Wi-Fi** | 插线即用，或在 Android 11+ 上无线配对；短暂断线自动重连 |
+| 🎬 **录屏与截图** | 把设备画面存成 MP4 或 PNG |
+| 🔀 **通用二进制** | 原生支持 Apple Silicon 和 Intel Mac |
 
-## A look at the app
+## 界面一览
 
 <table>
   <tr>
-    <td width="50%"><img src="website/public/screenshots/mirror.webp" alt="Typing Chinese with the Mac input method"><p align="center"><sub><b>Mac input method</b>: type Chinese with the Mac's own candidates (new in 1.6.1)</sub></p></td>
-    <td width="50%"><img src="website/public/screenshots/desktop.webp" alt="Desktop mode"><p align="center"><sub><b>Desktop mode</b>: Android apps in their own windows</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/mirror.webp" alt="用 Mac 输入法打中文"><p align="center"><sub><b>Mac 输入法</b>：用 Mac 自带的候选框打中文（1.6.1 新增）</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/desktop.webp" alt="桌面模式"><p align="center"><sub><b>桌面模式</b>：安卓应用各开一个窗口</sub></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="website/public/screenshots/files.webp" alt="File manager"><p align="center"><sub><b>File manager</b>: drag and drop, APK install</sub></p></td>
-    <td width="50%"><img src="website/public/screenshots/settings.webp" alt="Settings"><p align="center"><sub><b>Settings</b>: quality presets, bezel colors, phone options</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/files.webp" alt="文件管理"><p align="center"><sub><b>文件管理</b>：拖放传输、安装 APK</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/settings.webp" alt="设置"><p align="center"><sub><b>设置</b>：画质预设、边框颜色、手机选项</sub></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="website/public/screenshots/hero.webp" alt="Mirror window"><p align="center"><sub><b>Mirror window</b>: controls show when the pointer nears the top</sub></p></td>
-    <td width="50%"><img src="website/public/screenshots/waiting.webp" alt="Waiting for a device"><p align="center"><sub><b>Connect</b>: USB or Wi-Fi pairing</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/hero.webp" alt="镜像窗口"><p align="center"><sub><b>镜像窗口</b>：指针移到顶部时才显示控制按钮</sub></p></td>
+    <td width="50%"><img src="website/public/screenshots/zh/waiting.webp" alt="等待设备"><p align="center"><sub><b>连接</b>：USB 或 Wi-Fi 配对</sub></p></td>
   </tr>
 </table>
 
-<sub>Drawn from the app's real layout; the phone's content is made up.</sub>
+<sub>按应用的真实界面绘制，手机里的内容为虚构示例。</sub>
 
-## Install
+## 安装
 
-1. Download [**DroidMirroring-universal.dmg**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) (older versions on [Releases](https://github.com/matyle/droidMirroring-mac/releases)), open it and drag the app to **Applications**. Requires **macOS 15 (Sequoia)** or later.
-2. The app is not notarized, so macOS blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+1. 下载 [**DroidMirroring-universal.dmg**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg)（历史版本见 [Releases](https://github.com/matyle/droidMirroring-mac/releases)），打开后把应用拖进 **应用程序**。需要 **macOS 15 (Sequoia)** 或更高版本。
+2. 应用未经公证，macOS 会拦截首次打开。先双击打开一次，再到 **系统设置 → 隐私与安全性**，点 **仍要打开**。
 
 <details>
-<summary>Show the two macOS dialogs</summary>
+<summary>查看这两个系统对话框</summary>
 
-![Security warning](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.14.50.92qsw7j4ek.webp)
-![Open Anyway](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.15.07.3nsads3z0u.webp)
+![安全警告](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.14.50.92qsw7j4ek.webp)
+![仍要打开](https://github.com/matyle/picx-images-hosting/raw/master/iShot_2026-06-23_14.15.07.3nsads3z0u.webp)
 
 </details>
 
-## Connect your phone
+## 连接手机
 
 **USB**
-1. On the phone: **Settings → About phone**, tap **Build number** 7 times.
-2. **Settings → Developer options**, turn on **USB debugging**.
-3. Plug in the cable and tap **Allow** on the phone.
+1. 手机上：**设置 → 关于手机**，连续点 **版本号** 7 次。
+2. **设置 → 开发者选项**，打开 **USB 调试**。
+3. 插上数据线，在手机上点 **允许**。
 
-**Wi-Fi (Android 11+)**
-1. Turn on **Wireless debugging** in Developer options. The phone and Mac must be on the same network.
-2. Click **Pair over Wi-Fi** in DroidMirroring and enter the pairing code shown on the phone.
+**Wi-Fi（Android 11+）**
+1. 在开发者选项里打开 **无线调试**。手机和 Mac 要在同一网络。
+2. 在 DroidMirroring 里点 **Pair over Wi-Fi**，输入手机上显示的配对码。
 
-## FAQ
+## 常见问题
 
 <details>
-<summary><b>Mirroring works but clicks and typing do nothing (Xiaomi / Redmi / POCO)</b></summary>
+<summary><b>能看到画面但点击、打字没反应（小米 / 红米 / POCO）</b></summary>
 
-Also turn on **USB debugging (Security settings)** in Developer options. Without it, Android lets ADB read the screen but not inject input. This applies to USB and Wi-Fi alike; reconnect after enabling it.
+在开发者选项里额外打开 **USB 调试（安全设置）**。不开的话，Android 只允许 ADB 读屏幕、不允许模拟输入。有线和无线都需要；打开后重新连接设备。
 </details>
 
 <details>
-<summary><b>The device is not detected</b></summary>
+<summary><b>检测不到设备</b></summary>
 
-- Check that USB debugging is on and you tapped **Allow** on the phone.
-- Try another cable or port; charge-only cables carry no data.
-- Run `adb devices` in Terminal to see whether macOS sees the phone.
+- 确认已开启 USB 调试，并在手机上点了 **允许**。
+- 换一根线或换个接口；只能充电的线不传数据。
+- 在终端运行 `adb devices`，看 macOS 能否识别手机。
 </details>
 
 <details>
-<summary><b>The phone connects but mirroring fails</b></summary>
+<summary><b>能连上但投屏失败</b></summary>
 
-Some devices have no H.265 encoder. Set **Settings → Video → Codec → H.264** and try again. If it still fails, open an [issue](https://github.com/matyle/droidMirroring-mac/issues/new/choose) and paste the error text from the alert.
+有些设备没有 H.265 编码器。把 **设置 → 视频 → 编解码器** 改成 **H.264** 再试。仍然失败的话，请提 [issue](https://github.com/matyle/droidMirroring-mac/issues/new/choose) 并贴上弹窗里的报错原文。
 </details>
 
 <details>
-<summary><b>Mirroring is laggy</b></summary>
+<summary><b>画面卡顿</b></summary>
 
-Use USB instead of Wi-Fi, or lower the bitrate / FPS in Settings.
+改用 USB 连接，或在设置里调低码率 / 帧率。
 </details>
 
-More in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+更多见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。
 
-## Build from source
+## 从源码构建
 
 ```sh
 brew install xcodegen
-./scripts/bootstrap.sh   # fetches scrcpy-server + adb (sha256-verified), resolves SwiftPM
+./scripts/bootstrap.sh   # 拉取 scrcpy-server 与 adb（校验 sha256），解析 SwiftPM 依赖
 xcodegen generate
-open DroidMirroring.xcodeproj   # then ⌘R
+open DroidMirroring.xcodeproj   # 然后 ⌘R
 ```
 
-Run the package tests with `swift test` inside any `Packages/<name>` directory. Details: [docs/BUILDING.md](docs/BUILDING.md) · architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+在任一 `Packages/<name>` 目录下运行 `swift test` 跑单元测试。详见 [docs/BUILDING.md](docs/BUILDING.md) · 架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 贡献：[CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## Support the project
+## 赞赏支持
 
-DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and development costs. The app is built with AI coding tools, so most of that is AI tokens. No feature needs a tip, now or later.
+DroidMirroring 免费，以后也是。如果它帮你省了时间，赞赏可以帮忙分担服务器费用和开发成本：应用现在主要用 AI 编程工具开发，大头是 AI token 费用。任何功能都不需要赞赏才能用，以后也不会。
 
 <table>
   <tr>
-    <td align="center"><img src="website/public/sponsor/wechat.png" width="180" alt="WeChat Pay tip QR code"><br><sub><b>WeChat Pay</b></sub></td>
-    <td align="center"><img src="website/public/sponsor/alipay.png" width="180" alt="Alipay tip QR code"><br><sub><b>Alipay</b></sub></td>
-    <td align="center"><img src="website/public/sponsor/usdt.png" width="180" alt="USDT address QR code"><br><sub><b>USDT</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/wechat.png" width="180" alt="微信赞赏码"><br><sub><b>微信</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/alipay.png" width="180" alt="支付宝收款码"><br><sub><b>支付宝</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/usdt.png" width="180" alt="USDT 地址二维码"><br><sub><b>USDT</b></sub></td>
   </tr>
 </table>
 
 **USDT** `0xe2e663e673c689f60fae7920688e902c5e0ef66d`<br>
-Send only on BNB Smart Chain (BEP20), Ethereum (ERC20), Arbitrum One or Plasma. Any other network loses the funds.
+只支持 BNB Smart Chain (BEP20)、Ethereum (ERC20)、Arbitrum One、Plasma 网络，转到其他网络的资金无法找回。
 
-## Credits
+## 致谢
 
-DroidMirroring is built on:
+DroidMirroring 基于：
 
-- [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile (Apache-2.0). `scrcpy-server` is bundled unmodified.
-- [adb](https://developer.android.com/tools/adb) from Android platform-tools by Google (Apache-2.0).
+- Genymobile 的 [scrcpy](https://github.com/Genymobile/scrcpy)（Apache-2.0），`scrcpy-server` 原样打包。
+- Google Android platform-tools 中的 [adb](https://developer.android.com/tools/adb)（Apache-2.0）。
 
-## License
+## 许可证
 
 [Apache-2.0](LICENSE)
 
-## Support
+## 支持
 
-- Bugs & feature requests: [Issues](https://github.com/matyle/droidMirroring-mac/issues)
-- X: [@tan_maty](https://x.com/tan_maty) · Community: [linux.do](https://linux.do)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=matyle/droidMirroring-mac&type=Date)](https://star-history.com/#matyle/droidMirroring-mac&Date)
+- 问题反馈与建议：[Issues](https://github.com/matyle/droidMirroring-mac/issues)
+- X：[@tan_maty](https://x.com/tan_maty) · 社区：[linux.do](https://linux.do)
