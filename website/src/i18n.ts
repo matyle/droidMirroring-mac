@@ -140,7 +140,7 @@ const en = {
     'Built on <a href="https://github.com/Genymobile/scrcpy">scrcpy</a> by Genymobile and <a href="https://developer.android.com/tools/adb">adb</a> by Google, both under the Apache License 2.0; scrcpy-server.jar is bundled under its terms. Android is a trademark of Google LLC. DroidMirroring is not affiliated with Apple, Google or Genymobile.',
   sponsor: {
     title: "Keep it free.",
-    lede: "DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and the hours that go into each release.",
+    lede: "DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and the AI tokens that go into each release.",
     wechat: "WeChat Pay",
     wechatAlt: "WeChat Pay tip QR code",
     alipay: "Alipay",
@@ -156,7 +156,7 @@ const en = {
     card: "Card or PayPal",
     cardBody: "One-off or monthly, through a sponsor page. The Sponsor button on GitHub goes here too.",
     whyTitle: "Where the money goes",
-    whyBody: "Website hosting and downloads, test phones, and development time. No feature needs a tip, now or later.",
+    whyBody: "Website hosting and downloads, test phones, and development. The app is built with AI coding tools, so most of the development cost is AI tokens. No feature needs a tip, now or later.",
     // International options first for English readers.
     order: ["link", "crypto", "wechat", "alipay"] as SponsorCard[],
   },
@@ -261,7 +261,7 @@ const zh: Strings = {
     '基于 Genymobile 的 <a href="https://github.com/Genymobile/scrcpy">scrcpy</a> 和 Google 的 <a href="https://developer.android.com/tools/adb">adb</a>，两者均以 Apache License 2.0 发布；scrcpy-server.jar 按其条款随应用分发。Android 是 Google LLC 的商标。DroidMirroring 与 Apple、Google、Genymobile 均无关联。',
   sponsor: {
     title: "让它一直免费。",
-    lede: "DroidMirroring 免费，以后也是。如果它帮你省了时间，赞赏可以帮忙分担服务器费用和每个版本的开发时间。",
+    lede: "DroidMirroring 免费，以后也是。如果它帮你省了时间，赞赏可以帮忙分担服务器费用和每个版本消耗的 AI token。",
     wechat: "微信",
     wechatAlt: "微信赞赏码",
     alipay: "支付宝",
@@ -276,7 +276,7 @@ const zh: Strings = {
     card: "银行卡 / PayPal",
     cardBody: "通过赞助平台一次性或按月支持。GitHub 仓库的 Sponsor 按钮也指向这里。",
     whyTitle: "钱用在哪",
-    whyBody: "官网和下载服务器、测试手机、开发时间。任何功能都不需要赞赏才能用，以后也不会。",
+    whyBody: "官网和下载服务器、测试手机，以及开发成本：应用现在主要用 AI 编程工具开发，开发成本的大头是 AI token。任何功能都不需要赞赏才能用，以后也不会。",
     order: ["wechat", "alipay", "crypto", "link"],
   },
 };

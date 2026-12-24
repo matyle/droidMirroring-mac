@@ -128,7 +128,7 @@ Run the package tests with `swift test` inside any `Packages/<name>` directory. 
 
 ## Support the project
 
-DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and the hours that go into each release. No feature needs a tip, now or later.
+DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and development costs. The app is built with AI coding tools, so most of that is AI tokens. No feature needs a tip, now or later.
 
 <table>
   <tr>
