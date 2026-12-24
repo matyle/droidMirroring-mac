@@ -1,6 +1,8 @@
 ---
 import "../styles/global.css";
 import Logo from "../components/Logo.astro";
+import Sponsor from "../components/Sponsor.astro";
+import { hasSponsor } from "../data/sponsor";
 import { hero, gallery, firstLaunch } from "../data/screenshots";
 
 const site = "https://droidmirroring.pages.dev/";
@@ -140,6 +142,7 @@ const faq = [
           <a href="#screens">Screenshots</a>
           <a href="#install">Install</a>
           <a href="#faq">FAQ</a>
+          {hasSponsor && <a href="#sponsor">Sponsor</a>}
         </nav>
         <div class="topbar-actions">
           <a class="icon-btn" href={repo} aria-label="DroidMirroring on GitHub">
@@ -327,6 +330,8 @@ const faq = [
         </div>
       </section>
 
+      {hasSponsor && <Sponsor />}
+
       <section class="closer">
         <div class="wrap closer-inner">
           <h2>Put your phone down. Use it from the Mac.</h2>
@@ -346,6 +351,7 @@ const faq = [
           <a href={`${repo}/releases`}>Releases</a>
           <a href={`${repo}/blob/main/CHANGELOG.md`}>Changelog</a>
           <a href={`${repo}/issues`}>Issues</a>
+          {hasSponsor && <a href="#sponsor">Sponsor</a>}
           <a href="https://x.com/tan_maty">X @tan_maty</a>
         </nav>
         <p class="credits">
