@@ -15,7 +15,7 @@
 
 [**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
 [历史版本](https://github.com/matyle/droidMirroring-mac/releases) ·
-[官网](https://droidmirroring.pages.dev/) ·
+[官网](https://matyle.github.io/droidMirroring-mac/) ·
 [赞赏](#赞赏支持) ·
 [English](README.md)
 

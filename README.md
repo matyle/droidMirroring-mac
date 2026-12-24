@@ -15,7 +15,7 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 
 [**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
 [All releases](https://github.com/matyle/droidMirroring-mac/releases) ·
-[Website](https://droidmirroring.pages.dev/) ·
+[Website](https://matyle.github.io/droidMirroring-mac/) ·
 [Sponsor](#support-the-project) ·
 [中文文档](README_zh.md)
 

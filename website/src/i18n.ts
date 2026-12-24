@@ -4,12 +4,19 @@
 export const langs = ["en", "zh"] as const;
 export type Lang = (typeof langs)[number];
 
-export const site = "https://droidmirroring.pages.dev";
+/** Origin the site is built for, from astro.config.mjs (no base path). */
+export const site = import.meta.env.SITE;
+
+/**
+ * Prefixes a root-relative path ("/video/x.mp4") with the deploy's base path, so links and
+ * assets work when the site is served from a sub-path such as GitHub Pages' /droidMirroring-mac/.
+ */
+export const withBase = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, "")}${path}`;
 export const repo = "https://github.com/matyle/droidMirroring-mac";
 // releases/latest/download/<name> redirects straight to the file; release.yml uploads this fixed name.
 export const download = `${repo}/releases/latest/download/DroidMirroring-universal.dmg`;
 
-export const homePath = (lang: Lang) => (lang === "en" ? "/" : `/${lang}/`);
+export const homePath = (lang: Lang) => withBase(lang === "en" ? "/" : `/${lang}/`);
 
 type Feature = { id: string; title: string; body: string };
 type Faq = { q: string; a: string };
@@ -39,7 +46,7 @@ const en = {
     ["Connects", "USB, or Wi-Fi on Android 11+"],
     ["License", "Apache-2.0, free"],
   ],
-  video: "/video/promo-en.mp4",
+  video: withBase("/video/promo-en.mp4"),
   videoLabel:
     "A 40-second tour: plug in, control the phone, type with the Mac keyboard, desktop mode and file transfer",
   featuresTitle: "Everything on the phone, without picking it up.",
@@ -190,7 +197,7 @@ const zh: Strings = {
     ["连接", "USB，或 Android 11+ 的 Wi-Fi"],
     ["许可证", "Apache-2.0，免费"],
   ],
-  video: "/video/promo-zh.mp4",
+  video: withBase("/video/promo-zh.mp4"),
   videoLabel: "40 秒演示：插线连接、操控手机、用 Mac 键盘打字、桌面模式和传文件",
   featuresTitle: "手机上的事，不用拿起手机。",
   featuresLede: "把 scrcpy 久经验证的协议做成原生 macOS 应用。不用开终端，不用跑脚本。",

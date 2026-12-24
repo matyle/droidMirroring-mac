@@ -3,7 +3,7 @@
 // The local images in website/public/screenshots/ are drawn from the app's layout by promo/
 // (`node render.mjs stills en`); the README uses the same files. The remote ones are the June
 // 2026 screenshots, kept for switching back.
-import type { Lang } from "../i18n";
+import { withBase, type Lang } from "../i18n";
 
 export const USE_LOCAL_SCREENSHOTS = true;
 
@@ -28,7 +28,7 @@ const pick =
   ({ local, remote: remoteSrc, zh, ...rest }: Entry): Screenshot => ({
     ...rest,
     ...(lang === "zh" ? zh : {}),
-    src: USE_LOCAL_SCREENSHOTS ? `/screenshots/${lang === "zh" ? "zh/" : ""}${local}` : remoteSrc,
+    src: USE_LOCAL_SCREENSHOTS ? withBase(`/screenshots/${lang === "zh" ? "zh/" : ""}${local}`) : remoteSrc,
   });
 
 // Width/height are for the local images (2400×1500); the remote ones differ.

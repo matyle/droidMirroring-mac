@@ -1,11 +1,8 @@
 name: Deploy website to Cloudflare Pages
 
+# Manual only until the repo has CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets;
+# the site deploys to GitHub Pages (deploy-pages.yml) on every push.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "website/**"
-      - ".github/workflows/deploy-website.yml"
   workflow_dispatch:
 
 permissions:
