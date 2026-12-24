@@ -16,6 +16,7 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 [**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
 [All releases](https://github.com/matyle/droidMirroring-mac/releases) ·
 [Website](https://droidmirroring.pages.dev/) ·
+[Sponsor](#support-the-project) ·
 [中文文档](README_zh.md)
 
 <br>
@@ -124,6 +125,21 @@ open DroidMirroring.xcodeproj   # then ⌘R
 ```
 
 Run the package tests with `swift test` inside any `Packages/<name>` directory. Details: [docs/BUILDING.md](docs/BUILDING.md) · architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Support the project
+
+DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and the hours that go into each release. No feature needs a tip, now or later.
+
+<table>
+  <tr>
+    <td align="center"><img src="website/public/sponsor/wechat.png" width="180" alt="WeChat Pay tip QR code"><br><sub><b>WeChat Pay</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/alipay.png" width="180" alt="Alipay tip QR code"><br><sub><b>Alipay</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/usdt.png" width="180" alt="USDT address QR code"><br><sub><b>USDT</b></sub></td>
+  </tr>
+</table>
+
+**USDT** `0xe2e663e673c689f60fae7920688e902c5e0ef66d`<br>
+Send only on BNB Smart Chain (BEP20), Ethereum (ERC20), Arbitrum One or Plasma. Any other network loses the funds.
 
 ## Credits
 

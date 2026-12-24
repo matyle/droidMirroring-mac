@@ -16,6 +16,7 @@
 [**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
 [历史版本](https://github.com/matyle/droidMirroring-mac/releases) ·
 [官网](https://droidmirroring.pages.dev/) ·
+[赞赏](#赞赏支持) ·
 [English](README.md)
 
 <br>
@@ -124,6 +125,21 @@ open DroidMirroring.xcodeproj   # 然后 ⌘R
 ```
 
 在任一 `Packages/<name>` 目录下运行 `swift test` 跑单元测试。详见 [docs/BUILDING.md](docs/BUILDING.md) · 架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 贡献：[CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 赞赏支持
+
+DroidMirroring 免费，以后也是。如果它帮你省了时间，赞赏可以帮忙分担服务器费用和每个版本的开发时间。任何功能都不需要赞赏才能用，以后也不会。
+
+<table>
+  <tr>
+    <td align="center"><img src="website/public/sponsor/wechat.png" width="180" alt="微信赞赏码"><br><sub><b>微信</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/alipay.png" width="180" alt="支付宝收款码"><br><sub><b>支付宝</b></sub></td>
+    <td align="center"><img src="website/public/sponsor/usdt.png" width="180" alt="USDT 地址二维码"><br><sub><b>USDT</b></sub></td>
+  </tr>
+</table>
+
+**USDT** `0xe2e663e673c689f60fae7920688e902c5e0ef66d`<br>
+只支持 BNB Smart Chain (BEP20)、Ethereum (ERC20)、Arbitrum One、Plasma 网络，转到其他网络的资金无法找回。
 
 ## 致谢
 

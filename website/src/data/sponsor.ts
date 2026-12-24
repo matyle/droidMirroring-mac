@@ -6,8 +6,8 @@
 export type CryptoAddress = {
   /** Chip label, e.g. "USDT (TRC-20)". */
   label: string;
-  /** Network shown under the address; sending on another network loses the funds. */
-  network: string;
+  /** Networks this address accepts; sending on any other network loses the funds. */
+  networks: string[];
   address: string;
 };
 
@@ -18,9 +18,16 @@ export type SponsorLink = {
 
 export const sponsor = {
   /** Path under public/, e.g. "/sponsor/wechat.png". */
-  wechatQr: "",
-  alipayQr: "",
-  crypto: [] as CryptoAddress[],
+  wechatQr: "/sponsor/wechat.png",
+  alipayQr: "/sponsor/alipay.png",
+  // A Binance deposit address: one EVM address, credited on each network listed.
+  crypto: [
+    {
+      label: "USDT",
+      networks: ["BNB Smart Chain (BEP20)", "Ethereum (ERC20)", "Arbitrum One", "Plasma"],
+      address: "0xe2e663e673c689f60fae7920688e902c5e0ef66d",
+    },
+  ] as CryptoAddress[],
   /** Card / PayPal pages (Buy Me a Coffee, Ko-fi, Afdian). The first is the primary button. */
   links: [] as SponsorLink[],
 };

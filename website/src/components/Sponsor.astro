@@ -1,6 +1,10 @@
 ---
 import QRCode from "qrcode";
 import { sponsor } from "../data/sponsor";
+import { strings, type Lang } from "../i18n";
+
+type Props = { lang: Lang };
+const t = strings[Astro.props.lang].sponsor;
 
 // Crypto QR codes are rendered at build time, so the page ships plain SVG and no QR script.
 const crypto = await Promise.all(
@@ -10,75 +14,77 @@ const crypto = await Promise.all(
   })),
 );
 const [primaryLink, ...otherLinks] = sponsor.links;
+const shown = {
+  wechat: Boolean(sponsor.wechatQr),
+  alipay: Boolean(sponsor.alipayQr),
+  crypto: crypto.length > 0,
+  link: Boolean(primaryLink),
+};
+const cards = t.order.filter((card) => shown[card]);
 ---
 
 <section id="sponsor" class="section">
   <div class="wrap">
     <header class="section-head">
-      <h2>Keep it free.</h2>
-      <p>
-        DroidMirroring is free and always will be. If it saves you time, a tip helps cover the server and the
-        hours that go into each release.
-      </p>
+      <h2>{t.title}</h2>
+      <p>{t.lede}</p>
     </header>
 
     <div class="sponsor">
-      {sponsor.wechatQr && (
-        <article class="card">
-          <h3>WeChat Pay</h3>
-          <img class="qr qr-wechat" src={sponsor.wechatQr} alt="WeChat Pay tip QR code" width="480" height="480" loading="lazy" />
-          <p>Scan with WeChat.</p>
-        </article>
-      )}
-
-      {sponsor.alipayQr && (
-        <article class="card">
-          <h3>Alipay</h3>
-          <img class="qr qr-alipay" src={sponsor.alipayQr} alt="Alipay tip QR code" width="480" height="480" loading="lazy" />
-          <p>Scan with Alipay.</p>
-        </article>
-      )}
-
-      {crypto.length > 0 && (
-        <article class="card" data-crypto>
-          <h3>Crypto</h3>
-          {crypto.length > 1 && (
-            <div class="chips" role="group" aria-label="Network">
+      {cards.map((card) => {
+        if (card === "wechat")
+          return (
+            <article class="card">
+              <h3>{t.wechat}</h3>
+              <img class="qr-card" src={sponsor.wechatQr} alt={t.wechatAlt} width="600" height="818" loading="lazy" />
+            </article>
+          );
+        if (card === "alipay")
+          return (
+            <article class="card">
+              <h3>{t.alipay}</h3>
+              <img class="qr-card" src={sponsor.alipayQr} alt={t.alipayAlt} width="600" height="900" loading="lazy" />
+            </article>
+          );
+        if (card === "crypto")
+          return (
+            <article class="card" data-crypto data-copied={t.copied} data-copy-failed={t.copyFailed}>
+              <h3>{t.crypto}</h3>
+              {crypto.length > 1 && (
+                <div class="chips" role="group" aria-label={t.networkLabel}>
+                  {crypto.map((c, i) => (
+                    <button class="chip" type="button" aria-pressed={i === 0 ? "true" : "false"} data-index={i}>
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {crypto.map((c, i) => (
-                <button class="chip" type="button" aria-pressed={i === 0 ? "true" : "false"} data-index={i}>
-                  {c.label}
-                </button>
+                <div class="coin" data-index={i} hidden={i !== 0}>
+                  <div class="qr qr-svg" set:html={c.qr} role="img" aria-label={t.qrAlt(c.label)} />
+                  <code class="addr">{c.address}</code>
+                  <p class="net">{t.networkNote(c.networks)}</p>
+                </div>
               ))}
-            </div>
-          )}
-          {crypto.map((c, i) => (
-            <div class="coin" data-index={i} hidden={i !== 0}>
-              <div class="qr qr-svg" set:html={c.qr} role="img" aria-label={`${c.label} address QR code`} />
-              <code class="addr">{c.address}</code>
-              <p class="net">Network: {c.network}. Sending on any other network loses the funds.</p>
-            </div>
-          ))}
-          <button class="btn btn-ghost" type="button" data-copy>Copy address</button>
-          <p class="copied" aria-live="polite"></p>
-        </article>
-      )}
-
-      {primaryLink && (
-        <article class="card">
-          <h3>Card or PayPal</h3>
-          <p>One-off or monthly, through a sponsor page. The Sponsor button on GitHub goes here too.</p>
-          <span class="spacer"></span>
-          <a class="btn btn-primary" href={primaryLink.href} rel="noopener">{primaryLink.label}</a>
-          {otherLinks.map((l) => <a class="btn btn-ghost" href={l.href} rel="noopener">{l.label}</a>)}
-        </article>
-      )}
+              <button class="btn btn-ghost" type="button" data-copy>{t.copy}</button>
+              <p class="copied" aria-live="polite"></p>
+            </article>
+          );
+        return (
+          <article class="card">
+            <h3>{t.card}</h3>
+            <p>{t.cardBody}</p>
+            <span class="spacer"></span>
+            <a class="btn btn-primary" href={primaryLink.href} rel="noopener">{primaryLink.label}</a>
+            {otherLinks.map((l) => <a class="btn btn-ghost" href={l.href} rel="noopener">{l.label}</a>)}
+          </article>
+        );
+      })}
     </div>
 
     <details class="why">
-      <summary>Where the money goes</summary>
-      <p>
-        Website hosting and downloads, test phones, and development time. No feature needs a tip, now or later.
-      </p>
+      <summary>{t.whyTitle}</summary>
+      <p>{t.whyBody}</p>
     </details>
   </div>
 </section>
@@ -99,9 +105,9 @@ const [primaryLink, ...otherLinks] = sponsor.links;
       const shown = card.querySelector<HTMLElement>(".coin:not([hidden]) .addr")!;
       try {
         await navigator.clipboard.writeText(shown.textContent ?? "");
-        status.textContent = "Copied";
+        status.textContent = card.dataset.copied ?? "";
       } catch {
-        status.textContent = "Couldn't copy; select the address instead";
+        status.textContent = card.dataset.copyFailed ?? "";
       }
     });
   });
@@ -132,6 +138,7 @@ const [primaryLink, ...otherLinks] = sponsor.links;
   }
   .qr {
     display: block;
+    margin-inline: auto;
     width: 100%;
     max-width: 16rem;
     height: auto;
@@ -139,13 +146,14 @@ const [primaryLink, ...otherLinks] = sponsor.links;
     border-radius: 0.6rem;
     background: #fff;
   }
-  .qr-wechat {
-    outline: 3px solid #07c160;
-    outline-offset: -3px;
-  }
-  .qr-alipay {
-    outline: 3px solid #1677ff;
-    outline-offset: -3px;
+  /* WeChat / Alipay images are the apps' own branded cards, so they keep their aspect ratio. */
+  .qr-card {
+    display: block;
+    margin-inline: auto;
+    width: 100%;
+    max-width: 16rem;
+    height: auto;
+    border-radius: 0.6rem;
   }
   .qr-svg :global(svg) {
     display: block;
