@@ -67,12 +67,17 @@ jobs:
           hdiutil create -volname "DroidMirroring" \
             -srcfolder dmg-out -ov -format UDZO \
             "DroidMirroring-${{ steps.version.outputs.tag }}-universal.dmg"
+          # Fixed name for releases/latest/download/DroidMirroring-universal.dmg, which the
+          # website and README link to; the versioned copy stays for anyone pinning a version.
+          cp "DroidMirroring-${{ steps.version.outputs.tag }}-universal.dmg" DroidMirroring-universal.dmg
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
         with:
           name: DroidMirroring
-          path: "DroidMirroring-${{ steps.version.outputs.tag }}-universal.dmg"
+          path: |
+            DroidMirroring-${{ steps.version.outputs.tag }}-universal.dmg
+            DroidMirroring-universal.dmg
 
       - name: Extract changelog entry
         id: changelog

@@ -1,0 +1,224 @@
+---
+import QRCode from "qrcode";
+import { sponsor } from "../data/sponsor";
+import { strings, type Lang } from "../i18n";
+
+type Props = { lang: Lang };
+const t = strings[Astro.props.lang].sponsor;
+
+// Crypto QR codes are rendered at build time, so the page ships plain SVG and no QR script.
+const crypto = await Promise.all(
+  sponsor.crypto.map(async (c) => ({
+    ...c,
+    qr: await QRCode.toString(c.address, { type: "svg", margin: 1, errorCorrectionLevel: "M" }),
+  })),
+);
+const [primaryLink, ...otherLinks] = sponsor.links;
+const shown = {
+  wechat: Boolean(sponsor.wechatQr),
+  alipay: Boolean(sponsor.alipayQr),
+  crypto: crypto.length > 0,
+  link: Boolean(primaryLink),
+};
+const cards = t.order.filter((card) => shown[card]);
+---
+
+<section id="sponsor" class="section">
+  <div class="wrap">
+    <header class="section-head">
+      <h2>{t.title}</h2>
+      <p>{t.lede}</p>
+    </header>
+
+    <div class="sponsor">
+      {cards.map((card) => {
+        if (card === "wechat")
+          return (
+            <article class="card">
+              <h3>{t.wechat}</h3>
+              <img class="qr-card" src={sponsor.wechatQr} alt={t.wechatAlt} width="600" height="818" loading="lazy" />
+            </article>
+          );
+        if (card === "alipay")
+          return (
+            <article class="card">
+              <h3>{t.alipay}</h3>
+              <img class="qr-card" src={sponsor.alipayQr} alt={t.alipayAlt} width="600" height="900" loading="lazy" />
+            </article>
+          );
+        if (card === "crypto")
+          return (
+            <article class="card" data-crypto data-copied={t.copied} data-copy-failed={t.copyFailed}>
+              <h3>{t.crypto}</h3>
+              {crypto.length > 1 && (
+                <div class="chips" role="group" aria-label={t.networkLabel}>
+                  {crypto.map((c, i) => (
+                    <button class="chip" type="button" aria-pressed={i === 0 ? "true" : "false"} data-index={i}>
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {crypto.map((c, i) => (
+                <div class="coin" data-index={i} hidden={i !== 0}>
+                  <div class="qr qr-svg" set:html={c.qr} role="img" aria-label={t.qrAlt(c.label)} />
+                  <code class="addr">{c.address}</code>
+                  <p class="net">{t.networkNote(c.networks)}</p>
+                </div>
+              ))}
+              <button class="btn btn-ghost" type="button" data-copy>{t.copy}</button>
+              <p class="copied" aria-live="polite"></p>
+            </article>
+          );
+        return (
+          <article class="card">
+            <h3>{t.card}</h3>
+            <p>{t.cardBody}</p>
+            <span class="spacer"></span>
+            <a class="btn btn-primary" href={primaryLink.href} rel="noopener">{primaryLink.label}</a>
+            {otherLinks.map((l) => <a class="btn btn-ghost" href={l.href} rel="noopener">{l.label}</a>)}
+          </article>
+        );
+      })}
+    </div>
+
+    <details class="why">
+      <summary>{t.whyTitle}</summary>
+      <p>{t.whyBody}</p>
+    </details>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-crypto]").forEach((card) => {
+    const chips = card.querySelectorAll<HTMLButtonElement>(".chip");
+    const coins = card.querySelectorAll<HTMLElement>(".coin");
+    const status = card.querySelector<HTMLElement>(".copied")!;
+    chips.forEach((chip) =>
+      chip.addEventListener("click", () => {
+        chips.forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+        coins.forEach((coin) => (coin.hidden = coin.dataset.index !== chip.dataset.index));
+        status.textContent = "";
+      }),
+    );
+    card.querySelector("[data-copy]")!.addEventListener("click", async () => {
+      const shown = card.querySelector<HTMLElement>(".coin:not([hidden]) .addr")!;
+      try {
+        await navigator.clipboard.writeText(shown.textContent ?? "");
+        status.textContent = card.dataset.copied ?? "";
+      } catch {
+        status.textContent = card.dataset.copyFailed ?? "";
+      }
+    });
+  });
+</script>
+
+<style>
+  .sponsor {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 1rem;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.25rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.9rem;
+  }
+  .card h3 {
+    font-size: 1.1rem;
+    font-weight: 700;
+  }
+  .card p {
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  .qr {
+    display: block;
+    margin-inline: auto;
+    width: 100%;
+    max-width: 16rem;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 0.6rem;
+    background: #fff;
+  }
+  /* WeChat / Alipay images are the apps' own branded cards, so they keep their aspect ratio. */
+  .qr-card {
+    display: block;
+    margin-inline: auto;
+    width: 100%;
+    max-width: 16rem;
+    height: auto;
+    border-radius: 0.6rem;
+  }
+  .qr-svg :global(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .coin {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .coin[hidden] {
+    display: none;
+  }
+  .addr {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    padding: 0.6rem;
+    border-radius: 0.5rem;
+    background: var(--surface-2);
+    word-break: break-all;
+    user-select: all;
+  }
+  .net {
+    font-size: 0.85rem !important;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .chip {
+    font: inherit;
+    font-size: 0.82rem;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .copied {
+    min-height: 1.2em;
+    color: var(--signal) !important;
+    font-size: 0.85rem !important;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .card .btn {
+    justify-content: center;
+  }
+  .why {
+    margin-top: 1.25rem;
+    color: var(--muted);
+  }
+  .why summary {
+    cursor: pointer;
+  }
+  .why p {
+    margin-top: 0.5rem;
+  }
+</style>

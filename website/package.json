@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@fontsource-variable/schibsted-grotesk": "5.3.0",
-    "astro": "7.4.11"
+    "astro": "7.4.11",
+    "qrcode": "1.5.4"
   }
 }

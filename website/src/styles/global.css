@@ -186,3 +186,25 @@ code {
     transition: none !important;
   }
 }
+
+/* Page sections; shared by the home page and its section components. */
+.section {
+  padding-block: clamp(4.5rem, 10vw, 8rem) 0;
+}
+.section-head {
+  max-width: 40rem;
+  margin-bottom: clamp(2rem, 4vw, 3rem);
+}
+.section-head h2 {
+  font-size: clamp(2rem, 4.4vw, 3.25rem);
+  font-weight: 750;
+}
+.section-head p {
+  margin-top: 0.9rem;
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.section-head h2:lang(zh) {
+  letter-spacing: 0;
+  text-wrap: balance;
+}
