@@ -13,7 +13,8 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 ![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-lightgrey)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-[**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest) ·
+[**⬇ Download for macOS**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
+[All releases](https://github.com/matyle/droidMirroring-mac/releases) ·
 [Website](https://droidmirroring.pages.dev/) ·
 [中文文档](README_zh.md)
 
@@ -30,10 +31,13 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 | | |
 |---|---|
 | 📱 **Real-time mirroring** | H.265 / H.264 decoded by VideoToolbox, rendered with Metal, under 80 ms latency over USB |
-| 🖥️ **Desktop mode** | Samsung DeX and the Android 14+ freeform desktop on a virtual display |
-| ⌨️ **Keyboard & mouse** | Type, click, scroll and swipe with trackpad gestures; two-way clipboard sync |
-| 📁 **File manager** | Browse device storage, drag and drop files both ways, install APKs, image thumbnails |
-| 📡 **USB & Wi-Fi** | Plug in and go, or pair wirelessly on Android 11+ |
+| 🖥️ **Desktop mode** | Samsung DeX and the Android 14+ freeform desktop on a virtual display that resizes with the Mac window |
+| ⌨️ **Keyboard, mouse & trackpad** | Type with the Mac input method (Chinese included), click, scroll, swipe and pinch to zoom; two-way clipboard |
+| 📁 **Files & APKs** | Browse device storage, drag files onto the mirror window to send them, drop an APK to install it |
+| 🔔 **Notifications** | Phone notifications show up in the macOS Notification Center |
+| 📷 **Phone camera** | Use the phone's front or back camera in a Mac window, with zoom and torch |
+| 🔊 **Audio** | Play on the Mac, the phone or both; pick system output, an app or the microphone as the source |
+| 📡 **USB & Wi-Fi** | Plug in and go, or pair wirelessly on Android 11+; reconnects automatically after a brief drop |
 | 🎬 **Recording & screenshots** | Save the device screen to MP4 or PNG |
 | 🔀 **Universal binary** | Runs natively on Apple Silicon and Intel Macs |
 
@@ -58,7 +62,7 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 
 ## Install
 
-1. Download **DroidMirroring-universal.dmg** from [Releases](https://github.com/matyle/droidMirroring-mac/releases/latest) and drag the app to **Applications**. Requires **macOS 15 (Sequoia)** or later.
+1. Download [**DroidMirroring-universal.dmg**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) (older versions on [Releases](https://github.com/matyle/droidMirroring-mac/releases)), open it and drag the app to **Applications**. Requires **macOS 15 (Sequoia)** or later.
 2. The app is not notarized, so macOS blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 <details>

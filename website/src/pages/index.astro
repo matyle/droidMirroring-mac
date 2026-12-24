@@ -5,7 +5,8 @@ import { hero, gallery, firstLaunch } from "../data/screenshots";
 
 const site = "https://droidmirroring.pages.dev/";
 const repo = "https://github.com/matyle/droidMirroring-mac";
-const download = `${repo}/releases/latest`;
+// releases/latest/download/<name> redirects straight to the file; release.yml uploads this fixed name.
+const download = `${repo}/releases/latest/download/DroidMirroring-universal.dmg`;
 const title = "DroidMirroring: mirror and control Android from your Mac";
 const description =
   "Free, open-source macOS app that mirrors and controls your Android phone over USB or Wi-Fi. Low latency, keyboard and mouse, file manager, desktop mode. Built on scrcpy.";
@@ -20,22 +21,37 @@ const features = [
   {
     id: "desktop",
     title: "Desktop mode",
-    body: "Open Samsung DeX, or Android 14+ freeform windows, on a virtual display that lives in a resizable Mac window.",
+    body: "Open Samsung DeX, or Android 14+ freeform windows, on a virtual display that resizes with its Mac window.",
   },
   {
     id: "files",
     title: "File manager",
-    body: "Browse phone storage with image thumbnails, drag files in and out, and install APKs by dropping them in.",
+    body: "Browse phone storage with image thumbnails. Drop files onto the mirror window to send them, or drop an APK to install it.",
   },
   {
     id: "input",
-    title: "Keyboard, mouse and clipboard",
-    body: "Click, scroll and type on the phone from your Mac. Copy on one side, paste on the other.",
+    title: "Keyboard, mouse and trackpad",
+    body: "Click, scroll, swipe and pinch to zoom. Type with your Mac's input method, Chinese included. Copy on one side, paste on the other.",
+  },
+  {
+    id: "notify",
+    title: "Notifications on the Mac",
+    body: "Phone notifications appear in the macOS Notification Center. Click one to open that app in the mirror window.",
+  },
+  {
+    id: "camera",
+    title: "Phone camera",
+    body: "Use the phone's front or back camera in a Mac window, with zoom, torch, photos and recording.",
+  },
+  {
+    id: "audio",
+    title: "Audio, your way",
+    body: "Hear the phone on the Mac, on the phone, or both. Capture system output, a single app or the microphone.",
   },
   {
     id: "connect",
     title: "USB or Wi-Fi",
-    body: "Plug in a cable and go, or pair an Android 11+ phone over Wi-Fi with a pairing code.",
+    body: "Plug in a cable and go, or pair an Android 11+ phone over Wi-Fi with a pairing code. Brief drops reconnect on their own.",
   },
   {
     id: "record",
@@ -161,7 +177,7 @@ const faq = [
                 width="150"
                 loading="lazy"
               />
-              <span>Universal DMG from GitHub Releases</span>
+              <span>Universal DMG · <a href={`${repo}/releases`}>all versions</a></span>
             </p>
           </div>
           <dl class="specs">

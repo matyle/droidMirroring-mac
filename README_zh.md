@@ -13,7 +13,8 @@
 ![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-通用二进制-lightgrey)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-[**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest) ·
+[**⬇ 下载 macOS 版**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg) ·
+[历史版本](https://github.com/matyle/droidMirroring-mac/releases) ·
 [官网](https://droidmirroring.pages.dev/) ·
 [English](README.md)
 
@@ -30,10 +31,13 @@
 | | |
 |---|---|
 | 📱 **实时镜像** | H.265 / H.264 由 VideoToolbox 硬解、Metal 渲染，USB 下延迟低于 80 ms |
-| 🖥️ **桌面模式** | 在虚拟显示器上运行 Samsung DeX 和 Android 14+ 自由窗口桌面 |
-| ⌨️ **键盘鼠标** | 打字、点击、滚动，触控板手势滑动；剪贴板双向同步 |
-| 📁 **文件管理** | 浏览设备存储，双向拖放文件，安装 APK，图片缩略图 |
-| 📡 **USB 与 Wi-Fi** | 插线即用，或在 Android 11+ 上无线配对 |
+| 🖥️ **桌面模式** | 在虚拟显示器上运行 Samsung DeX 和 Android 14+ 自由窗口桌面，分辨率随 Mac 窗口缩放 |
+| ⌨️ **键盘、鼠标、触控板** | 用 Mac 输入法直接打中文，点击、滚动、滑动、双指捏合缩放；剪贴板双向同步 |
+| 📁 **文件与 APK** | 浏览设备存储，把文件拖到镜像窗口即可传到手机，拖入 APK 直接安装 |
+| 🔔 **通知同步** | 手机通知实时出现在 macOS 通知中心 |
+| 📷 **手机相机** | 在 Mac 窗口里用手机前后摄像头，支持变焦和闪光灯 |
+| 🔊 **音频** | Mac、手机或双端播放；音源可选系统输出、单个应用或麦克风 |
+| 📡 **USB 与 Wi-Fi** | 插线即用，或在 Android 11+ 上无线配对；短暂断线自动重连 |
 | 🎬 **录屏与截图** | 把设备画面存成 MP4 或 PNG |
 | 🔀 **通用二进制** | 原生支持 Apple Silicon 和 Intel Mac |
 
@@ -58,7 +62,7 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/matyle/droidMirroring-mac/releases/latest) 下载 **DroidMirroring-universal.dmg**，把应用拖进 **应用程序**。需要 **macOS 15 (Sequoia)** 或更高版本。
+1. 下载 [**DroidMirroring-universal.dmg**](https://github.com/matyle/droidMirroring-mac/releases/latest/download/DroidMirroring-universal.dmg)（历史版本见 [Releases](https://github.com/matyle/droidMirroring-mac/releases)），打开后把应用拖进 **应用程序**。需要 **macOS 15 (Sequoia)** 或更高版本。
 2. 应用未经公证，macOS 会拦截首次打开。先双击打开一次，再到 **系统设置 → 隐私与安全性**，点 **仍要打开**。
 
 <details>
