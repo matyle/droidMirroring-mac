@@ -1,5 +1,22 @@
 ---
-import Home from "../../components/Home.astro";
+// The Chinese page used to live at /zh/; this keeps shared links working.
+// Astro's own `redirects` config drops the base path, so this page redirects by hand.
+import { homePath, site } from "../../i18n";
+
+const target = homePath("zh");
 ---
 
-<Home lang="zh" />
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>DroidMirroring</title>
+    <meta http-equiv="refresh" content={`0;url=${target}`} />
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={new URL(target, site).href} />
+  </head>
+  <body>
+    <a href={target}>DroidMirroring</a>
+    <script is:inline>location.replace(document.querySelector("a").href + location.hash);</script>
+  </body>
+</html>
