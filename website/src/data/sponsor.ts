@@ -1,3 +1,5 @@
+import { withBase } from "../i18n";
+
 // Ways to tip the project. An empty value hides that card; with every value empty the whole
 // Sponsor section and its nav link are left out of the page.
 //
@@ -17,9 +19,9 @@ export type SponsorLink = {
 };
 
 export const sponsor = {
-  /** Path under public/, e.g. "/sponsor/wechat.png". */
-  wechatQr: "/sponsor/wechat.png",
-  alipayQr: "/sponsor/alipay.png",
+  /** URL of an image under public/sponsor/. */
+  wechatQr: withBase("/sponsor/wechat.png"),
+  alipayQr: withBase("/sponsor/alipay.png"),
   // A Binance deposit address: one EVM address, credited on each network listed.
   crypto: [
     {

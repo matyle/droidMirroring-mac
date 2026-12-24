@@ -4,7 +4,7 @@ import Logo from "./Logo.astro";
 import Sponsor from "./Sponsor.astro";
 import { hasSponsor } from "../data/sponsor";
 import { screensFor } from "../data/screenshots";
-import { download, homePath, langs, repo, site, strings, type Lang } from "../i18n";
+import { download, homePath, langs, repo, site, strings, withBase, type Lang } from "../i18n";
 
 type Props = { lang: Lang };
 const { lang } = Astro.props;
@@ -24,7 +24,7 @@ const ogImage = new URL(hero.src, site).href;
     <link rel="canonical" href={pageUrl} />
     {langs.map((l) => <link rel="alternate" hreflang={strings[l].htmlLang} href={new URL(homePath(l), site).href} />)}
     <link rel="alternate" hreflang="x-default" href={new URL(homePath("en"), site).href} />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href={withBase("/favicon.svg")} />
     <meta name="theme-color" content="#eef1ef" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0f1513" media="(prefers-color-scheme: dark)" />
 
