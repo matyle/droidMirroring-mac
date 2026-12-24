@@ -1,7 +1,8 @@
 // Every screenshot on the site is resolved here, so swapping image sources is a one-file change.
 //
 // The local images in website/public/screenshots/ are drawn from the app's layout by promo/
-// (`node render.mjs stills en`); the README uses the same files. The remote ones are the June
+// (`node render.mjs stills en`), except hero and files: those are real window captures of the
+// app mirroring an Android emulator, English UI on both languages. The README uses the same files. The remote ones are the June
 // 2026 screenshots, kept for switching back.
 import { withBase, type Lang } from "../i18n";
 
@@ -62,9 +63,9 @@ const entries = {
   },
   files: {
     local: "files.webp",
-    zh: { alt: "DroidMirroring 文件浏览器显示手机相册文件夹，一张照片被拖到 Mac 上", caption: "文件管理：浏览存储、双向拖放、安装 APK" },
+    zh: { alt: "DroidMirroring 文件浏览器显示手机内部存储的文件夹列表", caption: "文件管理：浏览存储、双向拖放、安装 APK" },
     remote: `${remote}/iShot_2026-06-23_11.17.49.73um5uxml4.webp`,
-    alt: "The DroidMirroring file browser showing the phone's camera folder, with a photo dragged out to the Mac",
+    alt: "The DroidMirroring file browser listing the folders in the phone's internal storage",
     caption: "File manager: browse storage, drag files in and out, install APKs",
     width: 2400,
     height: 1500,
