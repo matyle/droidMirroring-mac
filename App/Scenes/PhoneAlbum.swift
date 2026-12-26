@@ -1,0 +1,672 @@
+import SwiftUI
+import ImageIO
+import AVKit
+import AVFoundation
+import Combine
+import ADBKit
+
+@MainActor
+private final class Gallery: ObservableObject {
+  let service: AlbumService
+  private var library = [AlbumItem]()
+  @Published var items = [AlbumItem]()
+  @Published var albums = [String]()
+  @Published var folder = ""
+  @Published var kind = 0
+  @Published var page = 0
+  @Published var loading = true
+  @Published var error: String?
+  @Published var images = [String:NSImage]()
+  @Published var attempted = Set<String>()
+  @Published var generation = UUID()
+  private let cache = NSCache<NSString,NSImage>()
+  let limit = 24
+  var pages:Int { max(1,(items.count + limit - 1)/limit) }
+  var slice: [AlbumItem] { Array(items.dropFirst(page*limit).prefix(limit)) }
+  init(serial:String) {
+    service = AlbumService(serial)
+    cache.countLimit=120
+    cache.totalCostLimit=40*1024*1024
+  }
+  @Published var indexing = false
+  var query = ""
+  private var indexID = UUID()
+
+  func reload() async {
+    let token = UUID()
+    indexID = token
+    loading = true
+    indexing = true
+    error = nil
+    generation = UUID()
+    cache.removeAllObjects()
+    defer {
+      if indexID == token { loading = false; indexing = false }
+    }
+    do {
+      let list = try await service.index(firstPage: { [weak self] first in
+        guard let self, self.indexID == token, !Task.isCancelled, !first.isEmpty,
+              self.folder.isEmpty, self.query.isEmpty, self.kind == 0 else { return }
+        self.library = first
+        self.items = first
+        self.move(0)
+        self.loading = false
+      })
+      try Task.checkCancellation()
+      guard indexID == token else { return }
+      library = list
+      albums = Array(Set(list.map(\.album))).sorted { a,b in
+        func rank(_ p:String) -> Int { p.hasSuffix("/Camera") ? 0 : p.hasSuffix("/Screenshots") ? 1 : 2 }
+        return rank(a)==rank(b) ? a.localizedStandardCompare(b) == .orderedAscending : rank(a)<rank(b)
+      }
+      if !albums.contains(folder) { folder="" }
+      filter(preservePage: !loading)
+    } catch {
+      if !Task.isCancelled && indexID == token { self.error="无法读取完整目录，请检查手机连接后重试。" }
+    }
+  }
+  func filter(preservePage: Bool = false) {
+    let prior = slice.map(\.id)
+    let search = query.trimmingCharacters(in:.whitespacesAndNewlines)
+    if folder.isEmpty && kind == 0 && search.isEmpty {
+      items = library
+    } else {
+      items = library.filter {
+        (folder.isEmpty || folder == $0.album) && (kind == 0 || $0.video == (kind == 2))
+          && (search.isEmpty || $0.name.localizedStandardContains(search))
+      }
+    }
+    if !preservePage || page >= pages || prior != slice.map(\.id) { move(0) }
+  }
+  func move(_ p:Int) {
+    page=max(0,min(p,pages-1))
+    generation=UUID()
+    images=[:]
+    attempted=[]
+    error=nil
+  }
+  private func accept(_ key:String, _ bytes:Data, generation id:UUID) {
+    guard generation == id, !attempted.contains(key), let image = NSImage(data:bytes) else { return }
+    cache.setObject(image,forKey:key as NSString,cost:360000)
+    images[key]=image
+    attempted.insert(key)
+  }
+  func load(_ id:UUID, visible:Set<String>) async {
+    guard !loading, generation==id else { return }
+    guard let jar=Bundle.main.url(forResource:"AlbumThumb",withExtension:"jar") else {
+      error = "缩略图组件不可用，仍可打开或保存原件。"
+      return
+    }
+    let candidates=slice.filter { visible.contains($0.id) && !attempted.contains($0.id) }
+    var queue=[AlbumItem]()
+    for item in candidates {
+      if let image=cache.object(forKey:item.path as NSString) {
+        images[item.id]=image
+        attempted.insert(item.id)
+      } else { queue.append(item) }
+    }
+    guard !queue.isEmpty && !Task.isCancelled else { return }
+    do {
+      let result=try await service.previews(queue,jar:jar,onPreview:{ [weak self] key, bytes in
+        if !Task.isCancelled { self?.accept(key,bytes,generation:id) }
+      })
+      guard generation==id, !Task.isCancelled else { return }
+      for item in queue where !attempted.contains(item.id) {
+        if let bytes=result[item.id] { accept(item.id,bytes,generation:id) }
+        attempted.insert(item.id)
+      }
+    } catch {
+      if !Task.isCancelled && generation==id {self.error="预览传输中断，请刷新重试。"}
+    }
+  }
+}
+
+private struct AlbumBatch:Identifiable {
+  let id = UUID()
+  let items:[AlbumItem]
+  let folder:URL
+}
+
+struct PhoneAlbum:View {
+  @StateObject private var model:Gallery
+  @State private var selected:AlbumItem?
+  @State private var visible=Set<String>()
+  @State private var refresh=UUID()
+  @State private var targetPage=""
+  @State private var search=""
+  @State private var selecting=false
+  @State private var marked=[String:AlbumItem]()
+  @State private var anchor:String?
+  @State private var batch:AlbumBatch?
+  @State private var choosingFolder=false
+
+  init(serial:String) { _model=StateObject(wrappedValue:Gallery(serial:serial)) }
+
+  private func label(_ path:String)->String {
+    if path.hasSuffix("/DCIM/Camera") {return "相机 · DCIM/Camera"}
+    if path.hasSuffix("/Screenshots") {return "截图 · "+((path as NSString).deletingLastPathComponent as NSString).lastPathComponent}
+    return path.replacingOccurrences(of:"/storage/emulated/0/",with:"")
+  }
+  private var paused:Bool { selected != nil || model.loading || batch != nil || choosingFolder }
+  private var pageMarked:Bool { !model.slice.isEmpty && model.slice.allSatisfy { marked[$0.id] != nil } }
+
+  private func choose(_ item:AlbumItem) {
+    let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+    guard selecting || modifiers.contains(.command) else { selected=item; return }
+    selecting=true
+    let page=model.slice
+    if modifiers.contains(.shift), let anchor,
+       let from=page.firstIndex(where:{$0.id==anchor}), let to=page.firstIndex(where:{$0.id==item.id}) {
+      for media in page[min(from,to)...max(from,to)] { marked[media.id]=media }
+    } else {
+      marked[item.id] = marked[item.id] == nil ? item : nil
+      anchor=item.id
+    }
+  }
+  private func exportSelection() {
+    exportItems(marked.values.sorted { a,b in a.modified == b.modified ? a.id < b.id : a.modified > b.modified })
+  }
+  private func exportItems(_ items:[AlbumItem]) {
+    guard !items.isEmpty, !choosingFolder, batch == nil, selected == nil else { return }
+    choosingFolder=true
+    let panel=NSOpenPanel()
+    panel.title="导出到 Mac"
+    panel.message="导出所选的 \(items.count) 个原件。同名文件将自动编号，已有文件会保留。"
+    panel.canChooseDirectories=true
+    panel.canChooseFiles=false
+    panel.canCreateDirectories=true
+    panel.allowsMultipleSelection=false
+    panel.prompt="导出到这里"
+    defer { choosingFolder=false }
+    guard panel.runModal() == .OK, let folder=panel.url else { return }
+    batch=AlbumBatch(items:items,folder:folder)
+  }
+
+  private var controls:some View {
+    VStack(spacing:10) {
+      HStack {
+        Label("手机相册",systemImage:"photo.stack").font(.headline)
+        Picker("相册",selection:$model.folder) {
+          Text("所有相册").tag("")
+          ForEach(model.albums,id:\.self) { path in Text(label(path)).tag(path) }
+        }.labelsHidden().frame(maxWidth:260).disabled(model.indexing)
+        Spacer()
+        Picker("类型",selection:$model.kind) {
+          Text("全部").tag(0);Text("照片").tag(1);Text("视频").tag(2)
+        }.labelsHidden().pickerStyle(.segmented).frame(width:160)
+        Button {refresh=UUID()} label:{Image(systemName:"arrow.clockwise")}
+          .disabled(model.indexing || !marked.isEmpty).help(marked.isEmpty ? "刷新相册":"请先完成多选")
+      }
+      HStack(spacing:10) {
+        HStack(spacing:5) {
+          Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+          TextField("按文件名搜索",text:$search).textFieldStyle(.plain)
+          if !search.isEmpty {
+            Button {search=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
+              .buttonStyle(.plain).accessibilityLabel("清除搜索")
+          }
+        }.padding(6).background(.quaternary,in:RoundedRectangle(cornerRadius:7))
+          .frame(minWidth:110,maxWidth:260)
+        Spacer(minLength:0)
+        if selecting {
+          Button(pageMarked ? "取消本页":"全选本页") {
+            let remove=pageMarked
+            for item in model.slice {marked[item.id] = remove ? nil : item}
+            anchor=nil
+          }.disabled(model.items.isEmpty)
+        }
+        Button {
+          selecting.toggle()
+          marked.removeAll()
+          anchor=nil
+        } label: {
+          Label(selecting ? "完成":"多选",systemImage:selecting ? "checkmark":"checkmark.circle")
+        }.disabled(model.loading).help(selecting ? "结束选择并清空勾选":"也可以按住 ⌘ 点选，按住 ⇧ 连选")
+      }
+    }.padding(12)
+  }
+
+  private var selectionBar:some View {
+    HStack {
+      let count=marked.count
+      let bytes=marked.values.reduce(UInt64(0)) { $0 &+ $1.size }
+      Text("已选 \(count) 项").fontWeight(.medium)
+      if count > 0 {
+        Text(ByteCountFormatter.string(fromByteCount:Int64(clamping:bytes),countStyle:.file)).foregroundStyle(.secondary)
+        Button("清空") { marked.removeAll();anchor=nil }.buttonStyle(.link)
+      } else { Text("可跨页选择，按住 ⇧ 连选").foregroundStyle(.secondary) }
+      Spacer()
+      Button(action:exportSelection) {
+        Label("导出到 Mac…",systemImage:"square.and.arrow.down")
+      }.buttonStyle(.borderedProminent).disabled(marked.isEmpty || choosingFolder)
+    }.padding(.horizontal,14).padding(.vertical,9).background(Color.accentColor.opacity(0.07))
+  }
+
+  private func tile(_ item:AlbumItem) -> some View {
+    let checked=marked[item.id] != nil
+    let id=model.generation
+    return Button {choose(item)} label:{
+      VStack(alignment:.leading,spacing:5) {
+        Rectangle().fill(.quaternary).aspectRatio(1,contentMode:.fit)
+          .overlay {
+            if let image=model.images[item.id] {
+              Image(nsImage:image).resizable().scaledToFill()
+            } else if model.attempted.contains(item.id) || model.error != nil {
+              Label("打开原件",systemImage:item.video ? "film":"photo").font(.caption)
+            } else { ProgressView().controlSize(.small) }
+          }
+          .clipShape(RoundedRectangle(cornerRadius:9))
+          .overlay {
+            if checked {RoundedRectangle(cornerRadius:9).strokeBorder(Color.accentColor,lineWidth:3)}
+          }
+          .overlay(alignment:.topTrailing) {
+            if selecting {
+              Image(systemName:checked ? "checkmark.circle.fill":"circle")
+                .font(.system(size:20,weight:.medium)).foregroundStyle(checked ? Color.accentColor : Color.white)
+                .background(checked ? Color.white : Color.black.opacity(0.3),in:Circle()).padding(7)
+            }
+          }
+          .overlay(alignment:.bottomTrailing) {
+            if item.video { Image(systemName:"play.fill").foregroundStyle(.white).padding(6).background(.black.opacity(0.65),in:Circle()).padding(6) }
+          }
+        Text(item.name).lineLimit(1).truncationMode(.middle).font(.caption)
+        Text(item.formattedSize).font(.caption2).foregroundStyle(.secondary)
+      }.contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityAddTraits(checked ? .isSelected:[])
+      .help((selecting ? (checked ? "取消选择":"选择") : "打开原件，右键可直接导出")+" · "+item.formattedSize)
+      .contextMenu {
+        if !selecting {
+          Button("直接导出到 Mac…",systemImage:"square.and.arrow.down") {exportItems([item])}
+        }
+      }
+      .onScrollVisibilityChange(threshold:0.01) { shown in
+        guard model.generation==id else {return}
+        if shown {visible.insert(item.id)} else {visible.remove(item.id)}
+      }
+  }
+
+  @ViewBuilder private var grid:some View {
+    if model.loading {
+      ProgressView("正在读取媒体目录…").frame(maxWidth:.infinity,maxHeight:.infinity)
+    } else if model.items.isEmpty {
+      ContentUnavailableView(search.isEmpty ? "没有找到媒体":"没有匹配的文件",systemImage:"photo.stack",
+        description:Text(model.error ?? "请调整相册、类型或文件名。"))
+    } else {
+      ScrollView {
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:125,maximum:195),spacing:10)],spacing:16) {
+          ForEach(model.slice) { item in tile(item) }
+        }.padding(14)
+      }.id(model.generation)
+    }
+  }
+
+  private var footer:some View {
+    HStack {
+      Text("\(model.items.count) 项").monospacedDigit()
+      if let error=model.error { Text(error).foregroundStyle(.orange).lineLimit(1) }
+      else if !model.loading && !model.items.isEmpty {
+        let n=visible.intersection(model.attempted).count
+        if n < visible.count {
+          ProgressView(value:Double(n),total:Double(max(1,visible.count))).frame(width:68)
+          Text("预览 \(n)/\(visible.count)")
+        } else {Text(model.indexing ? "正在读取其余目录…":"点开或导出时传输原件").foregroundStyle(.secondary)}
+      }
+      Spacer()
+      Button {model.move(model.page-1)} label:{Image(systemName:"chevron.left")}.disabled(model.page==0)
+      TextField("页",text:$targetPage)
+        .textFieldStyle(.roundedBorder).frame(width:50).multilineTextAlignment(.center)
+        .onSubmit {model.move(max(1,Int(targetPage) ?? (model.page+1))-1);targetPage=String(model.page+1)}
+        .onChange(of:model.page,initial:true) {targetPage=String(model.page+1)}
+        .help("输入页码并回车跳转")
+      Text("/ \(model.pages)").monospacedDigit()
+      Button {model.move(model.page+1)} label:{Image(systemName:"chevron.right")}.disabled(model.page+1>=model.pages)
+    }.font(.callout).padding(12)
+  }
+
+  var body:some View {
+    VStack(spacing:0) {
+      controls
+      Divider()
+      if selecting { selectionBar }
+      grid
+      Divider()
+      footer
+    }
+    .task(id:refresh) {await model.reload()}
+    .onChange(of:model.generation) { visible.removeAll();anchor=nil }
+    .onChange(of:model.folder) {model.filter()}
+    .onChange(of:model.kind) {model.filter()}
+    .task(id:search) {
+      guard search != model.query else {return}
+      if !search.isEmpty {do {try await Task.sleep(for:.milliseconds(180))} catch {return}}
+      model.query=search
+      model.filter()
+    }
+    .task(id:Request(ids:visible,gen:model.generation,paused:paused)) {
+      guard !paused && !visible.isEmpty else {return}
+      do {try await Task.sleep(for:.milliseconds(95))} catch {return}
+      await model.load(model.generation, visible:visible)
+    }
+    .sheet(item:$selected) { item in
+      AlbumOriginal(item:item,service:model.service,thumb:model.images[item.id])
+    }
+    .sheet(item:$batch) { job in
+      BatchExportView(job:job, service:model.service) { completed in
+        for key in completed { marked.removeValue(forKey:key) }
+        if marked.isEmpty { selecting=false }
+        anchor=nil
+      }
+    }
+  }
+  private struct Request:Equatable {let ids:Set<String>;let gen:UUID;let paused:Bool}
+}
+
+// Refer to AVPlayerView directly. With dead stripping the SwiftUI VideoPlayer
+// overlay alone can leave AVKit unloaded and abort in getSuperclassMetadata.
+private struct AlbumMovieView:NSViewRepresentable {
+  let player:AVPlayer
+
+  func makeNSView(context:Context)->AVPlayerView {
+    let view=AVPlayerView()
+    view.controlsStyle = .inline
+    view.videoGravity = .resizeAspect
+    view.player=player
+    return view
+  }
+
+  func updateNSView(_ view:AVPlayerView,context:Context) {
+    if view.player !== player { view.player=player }
+  }
+
+  static func dismantleNSView(_ view:AVPlayerView,coordinator:()) {
+    view.player?.pause()
+    view.player=nil
+  }
+}
+
+private struct AlbumOriginal:View {
+  let item:AlbumItem
+  let service:AlbumService
+  let thumb:NSImage?
+  @Environment(\.dismiss) var dismiss
+  @State private var bytes:UInt64=0
+  @State private var image:NSImage?
+  @State private var player:AVPlayer?
+  @State private var previewFailed=false
+  @State private var url:URL?
+  @State private var failure:String?
+  @State private var attempt=UUID()
+  @State private var saving=false
+  @State private var savedURL:URL?
+  @State private var temp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+  var body:some View {
+    VStack(spacing:14){
+      HStack {
+        Text(item.name).lineLimit(1).truncationMode(.middle).font(.headline)
+        Spacer()
+        if failure != nil && url == nil {
+          Button("重试") {failure=nil;bytes=0;attempt=UUID()}
+        }
+        Button("另存为…") {
+          guard let url else {return}
+          let panel=NSSavePanel()
+          panel.nameFieldStringValue=item.name
+          if panel.runModal() == .OK, let dest=panel.url {
+            let replace=FileManager.default.fileExists(atPath:dest.path)
+            saving=true
+            failure=nil
+            savedURL=nil
+            Task {
+              defer {saving=false}
+              do {
+                try await AlbumFileWriter.save(url,to:dest,replace:replace)
+                savedURL=dest
+              } catch { failure="保存失败，"+error.localizedDescription }
+            }
+          }
+        }.disabled(url==nil || saving)
+        Button(url==nil && failure==nil ? "取消传输":"关闭"){dismiss()}.keyboardShortcut(.cancelAction).disabled(saving)
+      }
+      ZStack {
+        Color.black.opacity(0.93)
+        if let player,let current=player.currentItem {
+          AlbumMovieView(player:player)
+            .onReceive(current.publisher(for:\.status).receive(on:DispatchQueue.main)) { status in
+              if status == .failed && self.player === player { failPreview() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:AVPlayerItem.failedToPlayToEndTimeNotification,object:current).receive(on:DispatchQueue.main)) { _ in
+              if self.player === player { failPreview() }
+            }
+        }
+        else if previewFailed {
+          Label("此视频无法在 Mac 上预览，仍可另存原件。",systemImage:"film")
+            .foregroundStyle(.white)
+        }
+        else if let img=image ?? thumb { Image(nsImage:img).resizable().scaledToFit() }
+      }.clipShape(RoundedRectangle(cornerRadius:10))
+      if saving {ProgressView("正在保存原件…").controlSize(.small)}
+      else if let savedURL {
+        Button("在访达中显示") {NSWorkspace.shared.activateFileViewerSelecting([savedURL])}
+      }
+      else if let failure {Text(failure).foregroundStyle(.orange).lineLimit(2)}
+      else if url == nil {
+        ProgressView(value:min(Double(bytes),Double(item.size)),total:Double(max(1,item.size)))
+        Text("正在传输原件  \(ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)) / \(item.formattedSize)").monospacedDigit()
+      } else {Text("原件已加载 · "+item.formattedSize).foregroundStyle(.secondary)}
+    }.padding(18).frame(width:680,height:540)
+    .interactiveDismissDisabled(saving)
+    .task(id:attempt) {
+      let token=attempt
+      let file=temp.appendingPathComponent("original").appendingPathExtension((item.name as NSString).pathExtension)
+      do {
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try await service.original(item,into:file) { amount,_ in
+          Task { @MainActor in
+            if token==attempt {bytes=max(bytes,amount)}
+          }
+        }
+        try Task.checkCancellation()
+        // Saving is available even while AVFoundation is checking the codec.
+        url=file
+        if item.video {
+          let asset=AVURLAsset(url:file)
+          let playable=try? await asset.load(.isPlayable)
+          guard !Task.isCancelled else {return}
+          if playable == true {
+            player=AVPlayer(playerItem:AVPlayerItem(asset:asset))
+          } else {failPreview()}
+        } else {
+          let preview=await AlbumFileWriter.preview(file)
+          guard !Task.isCancelled else {return}
+          if let preview { image=NSImage(cgImage:preview,size:.zero) }
+          else { failure="此格式无法预览，可另存原件。" }
+        }
+      } catch {
+        try? FileManager.default.removeItem(at:temp)
+        if !Task.isCancelled {failure="原件加载失败，请检查手机连接，或确认文件仍在手机上。"}
+      }
+    }
+    .onDisappear {releasePlayer();try? FileManager.default.removeItem(at:temp)}
+  }
+  private func releasePlayer() {
+    player?.pause()
+    player?.replaceCurrentItem(with:nil)
+    player=nil
+  }
+  private func failPreview() {
+    releasePlayer()
+    previewFailed=true
+  }
+}
+
+// Download in a private directory on the target volume. Publishing the result
+// with exclusive rename keeps an existing file safe even under a naming race.
+private enum AlbumFileWriter {
+  // Decode only enough pixels for the Retina preview. The original file is
+  // preserved byte-for-byte for Save As. Both operations run off MainActor.
+  static func preview(_ url:URL) async -> CGImage? {
+    guard !Task.isCancelled,
+          let source=CGImageSourceCreateWithURL(url as CFURL,nil) else {return nil}
+    let options:[CFString:Any]=[
+      kCGImageSourceCreateThumbnailFromImageAlways:true,
+      kCGImageSourceCreateThumbnailWithTransform:true,
+      kCGImageSourceShouldCacheImmediately:true,
+      kCGImageSourceThumbnailMaxPixelSize:1600
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary)
+  }
+
+  static func save(_ original:URL,to dest:URL,replace:Bool) async throws {
+    let manager=FileManager.default
+    let dir=try manager.url(for:.itemReplacementDirectory,in:.userDomainMask,appropriateFor:dest,create:true)
+    defer { try? manager.removeItem(at:dir) }
+    let local=dir.appendingPathComponent("download")
+    try manager.copyItem(at:original,to:local)
+    try Task.checkCancellation()
+    if replace {
+      _ = try manager.replaceItemAt(dest,withItemAt:local)
+    } else {
+      try manager.moveItem(at:local,to:dest)
+    }
+  }
+
+  static func transfer(_ item:AlbumItem, to folder:URL,
+                       receive:@Sendable (URL) async throws -> Void) async throws -> URL {
+    try Task.checkCancellation()
+    let manager=FileManager.default
+    let staging=folder.appendingPathComponent(".DroidMirroring-"+UUID().uuidString,isDirectory:true)
+    try manager.createDirectory(at:staging,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    defer { try? manager.removeItem(at:staging) }
+    let local=staging.appendingPathComponent("download")
+    try await receive(local)
+    try Task.checkCancellation()
+    let attrs=try manager.attributesOfItem(atPath:local.path)
+    guard (attrs[.size] as? NSNumber)?.uint64Value == item.size else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    if item.modified > 0 {
+      try? manager.setAttributes([.modificationDate:Date(timeIntervalSince1970:Double(item.modified))],ofItemAtPath:local.path)
+    }
+    let name=item.name
+    guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.utf8.contains(0) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    let stem=(name as NSString).deletingPathExtension
+    let ext=(name as NSString).pathExtension
+    for number in 1...10000 {
+      try Task.checkCancellation()
+      let suffix=ext.isEmpty ? "" : "."+ext
+      let proposed=number == 1 ? name : stem+" (\(number))"+suffix
+      let destination=folder.appendingPathComponent(proposed)
+      let result=local.withUnsafeFileSystemRepresentation { source in
+        destination.withUnsafeFileSystemRepresentation { target -> Int32 in
+          guard let source, let target else { return EINVAL }
+          return renamex_np(source,target,UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+        }
+      }
+      if result == 0 { return destination }
+      if result != EEXIST { throw NSError(domain:NSPOSIXErrorDomain,code:Int(result)) }
+    }
+    throw CocoaError(.fileWriteFileExists)
+  }
+}
+
+private struct BatchExportView:View {
+  let job:AlbumBatch
+  let service:AlbumService
+  let onFinished: (Set<String>) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var work:Task<Void,Never>?
+  @State private var saved=[URL]()
+  @State private var currentBytes:UInt64=0
+  @State private var completeBytes:UInt64=0
+  @State private var cancelled=false
+  @State private var finished=false
+  @State private var error:String?
+
+  private var title:String {
+    if cancelled { return finished ? "已取消导出":"正在取消…" }
+    if error != nil { return "导出中断" }
+    return finished ? "导出完成":"正在导出到 Mac"
+  }
+  private func bytes(_ size:UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount:Int64(clamping:size),countStyle:.file)
+  }
+  private func run() async {
+    var completed=Set<String>()
+    for (index,item) in job.items.enumerated() {
+      currentBytes=0
+      do {
+        let dest=try await AlbumFileWriter.transfer(item,to:job.folder) { [service] file in
+          try await service.original(item,into:file) { amount,_ in
+            Task { @MainActor in
+              if !finished && saved.count==index { currentBytes=max(currentBytes,min(item.size,amount)) }
+            }
+          }
+        }
+        completed.insert(item.id)
+        saved.append(dest)
+        completeBytes += item.size
+        currentBytes=0
+      } catch {
+        if Task.isCancelled { cancelled=true }
+        else {
+          self.error="未能导出“\(item.name)”。\(error.localizedDescription)"
+        }
+        break
+      }
+    }
+    onFinished(completed)
+    finished=true
+    work=nil
+  }
+
+  var body:some View {
+    VStack(alignment:.leading,spacing:14) {
+      HStack {
+        Label(title,systemImage:finished && error==nil && !cancelled ? "checkmark.circle.fill":"square.and.arrow.down")
+          .font(.headline)
+        Spacer()
+        Text("\(saved.count) / \(job.items.count) 项").monospacedDigit().foregroundStyle(.secondary)
+      }
+      Text(job.folder.path(percentEncoded:false)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+      if !finished, saved.count < job.items.count {
+        let item=job.items[saved.count]
+        Text(item.name).lineLimit(1).truncationMode(.middle)
+        let total=job.items.reduce(UInt64(0)) { $0 &+ $1.size }
+        ProgressView(value:Double(completeBytes+currentBytes),total:Double(max(1,total)))
+        HStack {
+          Text("\(bytes(completeBytes+currentBytes)) / \(bytes(total))").monospacedDigit()
+          Spacer()
+          Text("逐个传输原件").foregroundStyle(.secondary)
+        }.font(.callout)
+      } else {
+        if let error { Text(error).foregroundStyle(.orange).lineLimit(4) }
+        if saved.count < job.items.count {
+          Text(job.items.count == 1 ? "未保存此文件，可重新导出。" : "已完成的文件会保留。其余 \(job.items.count-saved.count) 项仍已勾选，可重新导出。")
+        } else {
+          Text("已保存 \(bytes(completeBytes))。同名文件已自动编号。")
+        }
+      }
+      Divider()
+      HStack {
+        if !saved.isEmpty {
+          Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting(saved) }
+        }
+        Spacer()
+        if finished {
+          Button("完成") {dismiss()}.keyboardShortcut(.defaultAction)
+        } else {
+          Button("取消导出") {
+            cancelled=true
+            work?.cancel()
+          }.keyboardShortcut(.cancelAction).disabled(cancelled)
+        }
+      }
+    }.padding(20).frame(width:430)
+      .interactiveDismissDisabled(!finished)
+      .onAppear { if work==nil && !finished { work=Task { await run() } } }
+      .onDisappear {work?.cancel()}
+  }
+}

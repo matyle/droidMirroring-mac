@@ -6,13 +6,55 @@ import CoreMedia
 import QuartzCore
 import SharedModels
 
+/// A single-slot mailbox. The consumer asks for a size first and takes the
+/// newest compatible frame *after* acquiring the drawable. A resize during
+/// that wait leaves the new frame queued for a correctly sized drawable.
+/// Access under frameLock.
+struct DisplayMailbox<Frame> {
+  private var pending: (frame: Frame, size: CGSize)?
+  private var draining = false
+
+  /// True starts exactly one display worker, even if producers race its exit.
+  mutating func offer(_ frame: Frame, size: CGSize) -> Bool {
+    pending = (frame, size)
+    if draining { return false }
+    draining = true
+    return true
+  }
+
+  mutating func nextSize() -> CGSize? {
+    if pending == nil { draining = false }
+    return pending?.size
+  }
+
+  mutating func take(for size: CGSize) -> Frame? {
+    guard pending?.size == size else { return nil }
+    defer { pending = nil }
+    return pending?.frame
+  }
+}
+
+/// CoreVideo can recycle the underlying IOSurface when the plane wrappers
+/// are released. Retain the source and both wrappers until GPU completion.
+private struct TextureLease: @unchecked Sendable {
+  let source: CVPixelBuffer
+  let y: CVMetalTexture
+  let cbcr: CVMetalTexture
+}
+
 public final class MetalFrameRenderer: @unchecked Sendable {
   public let layer: CAMetalLayer
   public var onDimensionsChanged: (@Sendable (CGSize) -> Void)?
   public var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
-  public private(set) var lastDimensions: CGSize = .zero
-  public private(set) var lastPixelBuffer: CVPixelBuffer?
+  private let frameLock = NSLock()
+  private var lastBuffer: CVPixelBuffer?
+  private var dimensions: CGSize = .zero
+  public var lastDimensions: CGSize { frameLock.withLock { dimensions } }
+  public var lastPixelBuffer: CVPixelBuffer? { frameLock.withLock { lastBuffer } }
+  private let displayQueue = DispatchQueue(label: "mirror.display", qos: .userInteractive)
+  private var mailbox = DisplayMailbox<CVPixelBuffer>()
 
+  public var meter: StreamMeter?
   private let device: MTLDevice
   private let commandQueue: MTLCommandQueue
   private var textureCache: CVMetalTextureCache?
@@ -48,27 +90,68 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     sampler = s
   }
 
-  public func render(pixelBuffer: CVPixelBuffer) {
-    guard let cache = textureCache else { return }
-    lastPixelBuffer = pixelBuffer
-    let width = CVPixelBufferGetWidth(pixelBuffer)
-    let height = CVPixelBufferGetHeight(pixelBuffer)
-    let size = CGSize(width: width, height: height)
-    if layer.drawableSize != size { layer.drawableSize = size }
-    if lastDimensions != size {
-      lastDimensions = size
-      if let cb = onDimensionsChanged { DispatchQueue.main.async { cb(size) } }
-    }
+  private func record(_ pixelBuffer:CVPixelBuffer) {
     if let onFrame {
       let pts = CMTimeMakeWithSeconds(CACurrentMediaTime(), preferredTimescale: 1_000_000_000)
       onFrame(pixelBuffer, pts)
     }
+  }
+
+  private func size(of buffer: CVPixelBuffer) -> CGSize {
+    CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+  }
+
+  // The decoder and recorder see every frame. Only pending display work
+  // is replaced while Metal waits for a drawable.
+  public func renderLatest(pixelBuffer: CVPixelBuffer) {
+    record(pixelBuffer)
+    let size = size(of: pixelBuffer)
+    guard frameLock.withLock({ mailbox.offer(pixelBuffer, size: size) }) else { return }
+    displayQueue.async { [weak self] in
+      while let self, let target = self.frameLock.withLock({ self.mailbox.nextSize() }) {
+        autoreleasepool {
+          let drawable = self.acquireDrawable(size: target)
+          // Consume even on timeout to avoid spinning on a hidden window.
+          let pixelBuffer = self.frameLock.withLock { self.mailbox.take(for: target) }
+          if let pixelBuffer, let drawable {
+            self.draw(pixelBuffer: pixelBuffer, drawable: drawable)
+          }
+        }
+      }
+    }
+  }
+
+  public func render(pixelBuffer: CVPixelBuffer) {
+    record(pixelBuffer)
+    guard let drawable = acquireDrawable(size: size(of: pixelBuffer)) else { return }
+    draw(pixelBuffer: pixelBuffer, drawable: drawable)
+  }
+
+  private func acquireDrawable(size: CGSize) -> CAMetalDrawable? {
+    if layer.drawableSize != size { layer.drawableSize = size }
+    let changed = frameLock.withLock {
+      guard dimensions != size else { return false }
+      dimensions = size
+      return true
+    }
+    if changed, let cb = onDimensionsChanged { DispatchQueue.main.async { cb(size) } }
+    let start = CACurrentMediaTime()
+    let drawable = layer.nextDrawable()
+    meter?.drawableWait(ms: (CACurrentMediaTime() - start) * 1000)
+    return drawable
+  }
+
+  private func draw(pixelBuffer: CVPixelBuffer, drawable: CAMetalDrawable) {
     guard
-      let yTex = makeTexture(cache: cache, pixelBuffer: pixelBuffer, plane: 0, format: .r8Unorm),
-      let cbcrTex = makeTexture(cache: cache, pixelBuffer: pixelBuffer, plane: 1, format: .rg8Unorm),
-      let drawable = layer.nextDrawable(),
+      let cache = textureCache,
+      let yPlane = makeTexture(cache: cache, pixelBuffer: pixelBuffer, plane: 0, format: .r8Unorm),
+      let cbcrPlane = makeTexture(cache: cache, pixelBuffer: pixelBuffer, plane: 1, format: .rg8Unorm),
+      let yTex = CVMetalTextureGetTexture(yPlane),
+      let cbcrTex = CVMetalTextureGetTexture(cbcrPlane),
       let cmd = commandQueue.makeCommandBuffer()
     else { return }
+    let lease = TextureLease(source: pixelBuffer, y: yPlane, cbcr: cbcrPlane)
+    frameLock.withLock { lastBuffer = pixelBuffer }
 
     let rpd = MTLRenderPassDescriptor()
     rpd.colorAttachments[0].texture = drawable.texture
@@ -83,16 +166,26 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     enc.setFragmentSamplerState(sampler, index: 0)
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
+    cmd.addCompletedHandler { [lease, meter] buffer in
+      withExtendedLifetime(lease) {
+        if buffer.status == .completed { meter?.renderedFrame() }
+      }
+    }
+    if let meter {
+      drawable.addPresentedHandler { shown in
+        if shown.presentedTime > 0 { meter.presented(at: shown.presentedTime) }
+      }
+    }
     cmd.present(drawable)
     cmd.commit()
   }
 
-  private func makeTexture(cache: CVMetalTextureCache, pixelBuffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> MTLTexture? {
+  private func makeTexture(cache: CVMetalTextureCache, pixelBuffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> CVMetalTexture? {
     let w = CVPixelBufferGetWidthOfPlane(pixelBuffer, plane)
     let h = CVPixelBufferGetHeightOfPlane(pixelBuffer, plane)
     var ref: CVMetalTexture?
     guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixelBuffer, nil, format, w, h, plane, &ref) == kCVReturnSuccess, let ref else { return nil }
-    return CVMetalTextureGetTexture(ref)
+    return ref
   }
 
   private static let shaderSource = """

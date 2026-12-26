@@ -18,7 +18,7 @@ struct MainView: View {
     }
     .frame(minWidth: 500, idealWidth: 600, minHeight: 420, idealHeight: 520)
     .sheet(isPresented: $showingPairingSheet) {
-      PairingSheet(wireless: ResourceLocator.wirelessClient())
+      PairingSheet()
     }
   }
 }
@@ -163,7 +163,7 @@ private struct ConnectedDeviceRow: View {
         Task { await SessionCoordinator.shared.startMirror(for: device) }
       }
       Button("Files") {
-        SessionCoordinator.shared.openFiles(for: device)
+        SessionCoordinator.shared.openFiles(for: device).openBrowser()
       }
       if device.transport == .wifi {
         Button {
@@ -291,7 +291,7 @@ private struct ActionGrid: View {
     case "Mirror":
       Task { await SessionCoordinator.shared.startMirror(for: device) }
     case "Files":
-      SessionCoordinator.shared.openFiles(for: device)
+      SessionCoordinator.shared.openFiles(for: device).openBrowser()
     case "Desktop":
       if device.supportsFreeform {
         Task { await SessionCoordinator.shared.openDesktop(for: device) }

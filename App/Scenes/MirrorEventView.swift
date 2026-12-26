@@ -4,7 +4,12 @@ import ScrcpyClient
 
 final class MirrorEventView: NSView, NSTextInputClient {
   var controlSink: ((ControlMessage) -> Void)?
-  var deviceDimensions: CGSize = .zero
+  var deviceDimensions: CGSize = .zero {
+    willSet {
+      // Release with the old geometry before orientation or stream size changes.
+      if newValue != deviceDimensions { cancelKeyboardScroll();endPad() }
+    }
+  }
   var uhidKeyboard: UHIDKeyboardManager?
   /// Called when the user drops local files or APKs onto the mirrored screen.
   var onDropFiles: (([URL]) -> Void)?
@@ -62,6 +67,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
   private var trackingArea: NSTrackingArea?; private var currentButtons: MotionButton = []
   init(layer hostedLayer: CALayer) {
     super.init(frame: .zero)
+    allowedTouchTypes = [.indirect]
     wantsLayer = true
     layer = hostedLayer
     registerForDraggedTypes([.fileURL])
@@ -74,38 +80,37 @@ final class MirrorEventView: NSView, NSTextInputClient {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     window?.makeFirstResponder(self)
-    if let monitor = shortcutMonitor { NSEvent.removeMonitor(monitor); shortcutMonitor = nil }
-    guard window != nil else { return }
-    // A local monitor sees ⌘ combinations before the Mac menus can claim them.
-    shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, self.sendsShortcutToPhone(event), let keyboard = self.uhidKeyboard,
-            keyboard.handleKeyDown(with: event) else { return event }
-      // A ⌘ combination isn't "⌘ pressed alone", so ⌘'s release must not end mouse capture.
-      self.pendingCaptureKey = nil
-      return nil
+    if let blurToken { NotificationCenter.default.removeObserver(blurToken); self.blurToken=nil }
+    guard let window else { return }
+    blurToken=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:window,queue:.main){ [weak self] _ in
+      MainActor.assumeIsolated { self?.onInterruptSearch?();self?.endPad();self?.cancelThreeFinger();self?.cancelKeyboardScroll();self?.uhidKeyboard?.releaseAll();self?.deliveredKeys.removeAll();self?.keysInMacInputMethod.removeAll() }
     }
   }
 
   deinit {
-    if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+    if let blurToken {NotificationCenter.default.removeObserver(blurToken)}
   }
 
-  private var shortcutMonitor: Any?
-  /// ⌘Q, ⌘W, ⌘H, ⌘M, ⌘, (Settings), ⌘. (the ⋯ panel), ⌘R (refresh the display), ⌘` (next window).
-  private static let macShortcutKeys: Set<Int> = [
-    kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Period, kVK_ANSI_R, kVK_ANSI_Grave,
-  ]
-
-  /// ⌘ combinations go to the phone (as Ctrl, see UHIDKeyboardManager) while this view has
-  /// focus, except the ones that run the Mac window.
-  private func sendsShortcutToPhone(_ e: NSEvent) -> Bool {
-    e.modifierFlags.contains(.command) && e.window === window && window?.firstResponder === self
-      && !Self.macShortcutKeys.contains(Int(e.keyCode))
+  func prepareForShortcut() {
+    onInterruptSearch?()
+    pendingCaptureKey=nil
+    uhidKeyboard?.releaseAll()
+    cancelKeyboardScroll()
+  }
+  /// Unclaimed Command keys still reach Android as Ctrl via the physical keyboard.
+  func forwardCommand(_ e:NSEvent)->Bool {
+    guard e.modifierFlags.contains(.command),
+          ![kVK_ANSI_Q,kVK_ANSI_W,kVK_ANSI_H,kVK_ANSI_M,kVK_ANSI_Comma,kVK_ANSI_Grave,
+            kVK_Tab,kVK_Space].contains(Int(e.keyCode)),
+          let keyboard=uhidKeyboard,keyboard.handleKeyDown(with:e) else {return false}
+    onInterruptSearch?()
+    pendingCaptureKey=nil
+    return true
   }
 
   // A drag ends exactly where the mouse is released; Android derives any fling from the
   // real moves that preceded it.
-  override func mouseDown(with e: NSEvent) { lastClickPoint = convert(e.locationInWindow, from: nil); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
+  override func mouseDown(with e: NSEvent) { cancelKeyboardScroll();cancelThreeFinger();endPad();onDirectInput?();lastClickPoint = convert(e.locationInWindow, from: nil); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
   override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; if leftClickWokeDevice { return }; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
     if routeToUHID(buttonUp: e) { return }
@@ -115,8 +120,11 @@ final class MirrorEventView: NSView, NSTextInputClient {
     currentButtons.remove(.primary)
     sendTouch(.up, event: e)
   }
-  override func mouseMoved(with e: NSEvent) { if routeToUHID(motion: e) { return }; sendTouch(.hoverMove, event: e) }
-  override func rightMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { rightClickWokeDevice = true; return }; controlSink?(.backOrScreenOn(action: .down)) }
+  override func mouseMoved(with e: NSEvent) {
+    guard !routeToUHID(motion: e), pad?.point == nil, !recent.tracking, !pinchActive else { return }
+    sendTouch(.hoverMove, event: e)
+  }
+  override func rightMouseDown(with e: NSEvent) { cancelKeyboardScroll();endPad();onDirectInput?(); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { rightClickWokeDevice = true; return }; controlSink?(.backOrScreenOn(action: .down)) }
   override func rightMouseUp(with e: NSEvent) { if routeToUHID(buttonUp: e) { return }; if rightClickWokeDevice { rightClickWokeDevice = false; return }; controlSink?(.backOrScreenOn(action: .up)) }
   override func rightMouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; super.rightMouseDragged(with: e) }
   override func otherMouseDown(with e: NSEvent) { if routeToUHID(buttonDown: e) { return }; super.otherMouseDown(with: e) }
@@ -132,6 +140,9 @@ final class MirrorEventView: NSView, NSTextInputClient {
   private static let pinchPointer2: UInt64 = 21
 
   override func magnify(with event: NSEvent) {
+    onInterruptSearch?()
+    cancelKeyboardScroll()
+    endPad()
     guard uhidMouse == nil, deviceDimensions.width > 0, deviceDimensions.height > 0 else {
       super.magnify(with: event)
       return
@@ -300,13 +311,162 @@ final class MirrorEventView: NSView, NSTextInputClient {
   }
 
   override func viewWillMove(toWindow newWindow: NSWindow?) {
-    if newWindow == nil { setMouseCaptured(false) }
+    if newWindow == nil { cancelKeyboardScroll();cancelThreeFinger();endPad();setMouseCaptured(false) }
     super.viewWillMove(toWindow: newWindow)
   }
 
   override func performKeyEquivalent(with e: NSEvent) -> Bool {
     pendingCaptureKey = nil
     return super.performKeyEquivalent(with: e)
+  }
+
+  var onThreeFinger:((RecentSwipe.Direction)->Void)?
+  var onSwipeHint:((RecentSwipe.Hint)->Void)?
+  var onDirectInput:(()->Void)?
+  var onInterruptSearch:(()->Void)?
+  private var recent=RecentSwipe()
+  private var restTimer:DispatchSourceTimer?
+  private func scheduleRest() {
+    guard let deadline=recent.deadline else {
+      restTimer?.cancel()
+      restTimer=nil
+      return
+    }
+    if restTimer == nil {
+      let timer=DispatchSource.makeTimerSource(queue:.main)
+      timer.setEventHandler { [weak self] in
+        guard let self else {return}
+        guard self.threeEnabled else { self.cancelThreeFinger(); return }
+        if let direction=self.recent.settle(at:ProcessInfo.processInfo.systemUptime) {
+          self.onSwipeHint?(.none)
+          self.onThreeFinger?(direction)
+        }
+        self.scheduleRest()
+      }
+      timer.resume()
+      restTimer=timer
+    }
+    restTimer?.schedule(deadline:.now()+max(0,deadline-ProcessInfo.processInfo.systemUptime),leeway:.milliseconds(3))
+  }
+  private func cancelThreeFinger() {
+    restTimer?.cancel()
+    restTimer=nil
+    if recent.hint != .none {onSwipeHint?(.none)}
+    recent=RecentSwipe()
+  }
+  private var threeEnabled:Bool {
+    uhidMouse == nil && window?.isKeyWindow == true &&
+      (UserDefaults.standard.object(forKey:"pad.recents") as? Bool ?? true)
+  }
+  private func updateTouches(_ event:NSEvent) {
+    guard threeEnabled else {cancelThreeFinger();return}
+    let fingers=event.touches(matching:.touching,in:self)
+    guard recent.tracking || fingers.count>=3 else {return}
+    let oldHint=recent.hint
+    let distance=UserDefaults.standard.object(forKey:"pad.homeTravelMM") as? Double ?? RecentSwipe.standardTravel
+    let points=fingers.map { RecentSwipe.millimetres($0.normalizedPosition,size:$0.deviceSize) }
+    let height=fingers.first.map {RecentSwipe.millimetres(CGPoint(x:1,y:1),size:$0.deviceSize).y} ?? 80
+    let oldDeadline=recent.deadline
+    let trigger=recent.update(points,homeDistance:distance,height:height)
+    if oldDeadline != recent.deadline {scheduleRest()}
+    if recent.tracking {onInterruptSearch?();cancelKeyboardScroll();endPad();momentumToWheel=false}
+    if oldHint != recent.hint {onSwipeHint?(recent.hint)}
+    if let trigger {onThreeFinger?(trigger)}
+  }
+  override func touchesBegan(with event:NSEvent){updateTouches(event)}
+  override func touchesMoved(with event:NSEvent){updateTouches(event)}
+  override func touchesEnded(with event:NSEvent){updateTouches(event)}
+  override func touchesCancelled(with event:NSEvent){cancelKeyboardScroll();cancelThreeFinger();endPad()}
+
+  private var pad:PadMotion?
+  private var momentumToWheel=false
+  private var blurToken:NSObjectProtocol?
+  private var padTimeout: DispatchSourceTimer?
+  private var padSign = 1.0
+  private var wheelDelta: Double?
+
+  // One reschedulable watchdog per gesture. AppKit phases normally end it.
+  // Don't enqueue a delayed block per sample or interrupt brief pauses.
+  private func armPadTimeout() {
+    if padTimeout == nil {
+      let timer = DispatchSource.makeTimerSource(queue: .main)
+      timer.setEventHandler { [weak self] in self?.endPad() }
+      padTimeout = timer
+      timer.resume()
+    }
+    padTimeout?.schedule(deadline: .now() + 1)
+  }
+
+  private func emitPad(_ actions:[PadMotion.Action]) {
+    for action in actions {
+      switch action {
+      case .back:
+        controlSink?(.backOrScreenOn(action:.down))
+        controlSink?(.backOrScreenOn(action:.up))
+      case .wheel:break
+      default:
+        let data:(TouchAction,Int32,Int32)
+        switch action {
+        case .down(let x,let y):data=(.down,x,y)
+        case .move(let x,let y):data=(.move,x,y)
+        case .up(let x,let y):data=(.up,x,y)
+        default:continue
+        }
+        controlSink?(.touch(action:data.0,x:data.1,y:data.2,screenWidth:UInt16(deviceDimensions.width),
+                            screenHeight:UInt16(deviceDimensions.height),pressure:data.0 == .up ? 0 : 1,pointerId:72))
+      }
+    }
+  }
+  private func endPad() {
+    padTimeout?.cancel();padTimeout=nil
+    guard var current=pad else {return}
+    pad=nil;momentumToWheel=current.mode == .wheel
+    emitPad(current.finish())
+  }
+  private var verticalSign:Double {
+    (UserDefaults.standard.object(forKey:"pad.reverseVertical") as? Bool ?? true) ? -1 : 1
+  }
+  private func trackpad(_ event:NSEvent)->Bool {
+    if recent.tracking {return true}
+    guard event.hasPreciseScrollingDeltas else {return false}
+    if !event.momentumPhase.isEmpty {
+      // Some drivers begin momentum without a separate phase-ended event.
+      // Android derives the fling from touch history, so never feed it twice.
+      if pad != nil { endPad() }
+      return !momentumToWheel
+    }
+    guard !event.phase.isEmpty else {return false}
+    if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+      endPad()
+      if event.phase.contains(.cancelled) { momentumToWheel = false }
+      scrollOrigin=nil
+      return true
+    }
+    if event.phase.contains(.mayBegin) {return true}
+    if event.phase.contains(.began) {endPad();momentumToWheel=false}
+    guard !pinchActive, currentButtons.isEmpty else {endPad();return true}
+    if pad==nil {
+      guard let (x,y)=devicePoint(for:event) else {return true}
+      let defaults=UserDefaults.standard
+      let touch=defaults.object(forKey:"pad.touch") as? Bool ?? true
+      let back=defaults.object(forKey:"pad.optionBack") as? Bool ?? true
+      let factor=deviceDimensions.height/max(1,bounds.height)
+      padSign = verticalSign
+      pad=PadMotion(startX:Double(x),startY:Double(y),width:deviceDimensions.width,height:deviceDimensions.height,
+                    scale:factor,verticalTouch:touch,horizontalBack:back && event.modifierFlags.contains(.option))
+      pad?.assistLeft=defaults.object(forKey:"pad.assistLeft") as? Bool ?? true
+    }
+    let wasWaiting = pad?.mode == .waiting
+    let vertical = event.scrollingDeltaY * padSign
+    let actions = pad!.step(event.scrollingDeltaX, vertical)
+    armPadTimeout()
+    if actions.contains(.wheel) {
+      // Include small input deltas accumulated while choosing an axis.
+      wheelDelta = wasWaiting ? pad?.dy : vertical
+      return false
+    }
+    emitPad(actions)
+    return true
   }
 
   private var scrollOrigin: (Int32, Int32)?
@@ -323,10 +483,14 @@ final class MirrorEventView: NSView, NSTextInputClient {
   private var hScrollEndWorkItem: DispatchWorkItem?
   private var hScrollReleaseWorkItems: [DispatchWorkItem] = []
   override func scrollWheel(with event: NSEvent) {
+    onInterruptSearch?()
+    cancelKeyboardScroll()
     if routeToUHID(scroll: event) { return }
+    wheelDelta = nil
+    if trackpad(event) {return}
     guard let (x, y) = devicePoint(for: event) else { return }
     let hasH = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-    if hasH {
+    if hasH && !(event.hasPreciseScrollingDeltas && (pad != nil || !event.momentumPhase.isEmpty)) {
       let width = Int32(deviceDimensions.width)
       let scaled = Int32(event.scrollingDeltaX * Double(deviceDimensions.width) / max(1, bounds.width) * 4.0)
       let deltaSign: Int32 = scaled > 0 ? 1 : (scaled < 0 ? -1 : 0)
@@ -378,7 +542,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
     // 1.0 of vscroll is one Android scroll notch (about 64 dp). A wheel click is one notch;
     // a trackpad point is ~0.022 notch, which moves the mirrored content about as far as the
     // fingers move at the window sizes this app opens. Option halves the speed.
-    var notches = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.022 : event.scrollingDeltaY
+    var notches = event.hasPreciseScrollingDeltas ? (wheelDelta ?? (event.scrollingDeltaY * verticalSign)) * 0.022 : event.scrollingDeltaY
     if event.modifierFlags.contains(.option) { notches *= 0.5 }
     let o = scrollOrigin ?? (x, y)
     // scrcpy-server multiplies the ±1.0 on the wire by 16, so a message carries up to 16
@@ -476,6 +640,50 @@ final class MirrorEventView: NSView, NSTextInputClient {
     resetHorizontalScrollState()
   }
 
+  // Use the same ordered touch channel as the trackpad. A short ease-out limits
+  // Android fling distance so adjacent list pages retain some overlap.
+  private var keyStroke:Task<Void,Never>?
+  private var lastKeyPoint:CGPoint?
+  func cancelKeyboardScroll() {
+    keyStroke?.cancel()
+    keyStroke=nil
+    if let point=lastKeyPoint {sendTouchAt(.cancel,x:Int32(point.x),y:Int32(point.y))}
+    lastKeyPoint=nil
+  }
+  func focusSearchField(at point:CGPoint) {
+    guard acceptingKeys,deviceDimensions.width>1,deviceDimensions.height>1,
+          pad==nil,!pinchActive,currentButtons.isEmpty,!recent.tracking,!hScrollActive,!isMouseCaptured else {return}
+    let x=Int32(point.x*deviceDimensions.width),y=Int32(point.y*deviceDimensions.height)
+    sendTouchAt(.down,x:x,y:y)
+    sendTouchAt(.up,x:x,y:y)
+  }
+  func browse(_ action:PhoneAction) {
+    guard deviceDimensions.width>1,deviceDimensions.height>1,controlSink != nil,
+          !pinchActive,currentButtons.isEmpty,!recent.tracking,!hScrollActive,!isMouseCaptured else {return}
+    endPad()
+    cancelKeyboardScroll()
+    let size=deviceDimensions
+    let points=ShortcutStroke.points(action,size:size)
+    guard let start=points.first else {return}
+    onDirectInput?()
+    lastKeyPoint=start
+    sendTouchAt(.down,x:Int32(start.x),y:Int32(start.y))
+    keyStroke=Task { [weak self] in
+      for point in points.dropFirst() {
+        do {try await Task.sleep(for:.milliseconds(10))} catch {return}
+        guard let self,!Task.isCancelled else {return}
+        guard NSApp.isActive,window?.isKeyWindow==true,window?.firstResponder===self,
+              deviceDimensions==size else {cancelKeyboardScroll();return}
+        lastKeyPoint=point
+        sendTouchAt(.move,x:Int32(point.x),y:Int32(point.y))
+      }
+      guard let self,!Task.isCancelled,let point=lastKeyPoint else {return}
+      sendTouchAt(.up,x:Int32(point.x),y:Int32(point.y))
+      lastKeyPoint=nil
+      keyStroke=nil
+    }
+  }
+
   private func sendTouch(_ action: TouchAction, event: NSEvent) { guard let (x, y) = devicePoint(for: event) else { return }; sendTouchAt(action, x: x, y: y) }
   private func sendTouchAt(_ action: TouchAction, x: Int32, y: Int32) {
     let actionBtn: MotionButton = (action == .down || action == .up) ? .primary : []
@@ -515,9 +723,15 @@ final class MirrorEventView: NSView, NSTextInputClient {
   }
 
   private var keysInMacInputMethod: Set<UInt16> = []
+  private var deliveredKeys=Set<UInt16>()
+  private var acceptingKeys:Bool {
+    NSApp.isActive && window?.isKeyWindow==true && window?.firstResponder===self && window?.attachedSheet==nil
+  }
   private var lastClickPoint: NSPoint?
 
   override func keyDown(with e: NSEvent) {
+    guard acceptingKeys else {return}
+    onInterruptSearch?()
     pendingCaptureKey = nil
     if wakeIfAsleep?() == true { return }
     if routesToMacInputMethod(e) {
@@ -525,6 +739,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
       interpretKeyEvents([e])
       return
     }
+    deliveredKeys.insert(e.keyCode)
     if uhidKeyboard?.handleKeyDown(with: e) == true { return }
     if let kc = MirrorKeyMap.androidKeycode(for: e) {
       if let m = markedText, m.length > 0 { let t = m.string; markedText = nil; isComposingIME = false; if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
@@ -533,8 +748,20 @@ final class MirrorEventView: NSView, NSTextInputClient {
     let hm = isComposingIME; inputContext?.handleEvent(e)
     if !isComposingIME, !hm, let ch = e.characters, !ch.isEmpty, !ch.allSatisfy({ $0.isASCII }) { controlSink?(.setClipboard(text: ch, paste: true)) }
   }
-  override func keyUp(with e: NSEvent) { if keysInMacInputMethod.remove(e.keyCode) != nil { return }; if uhidKeyboard?.handleKeyUp(with: e) == true { return }; if let kc = MirrorKeyMap.androidKeycode(for: e) { controlSink?(.keycode(kc, action: .up, metaState: MirrorKeyMap.metaState(for: e))) } }
-  override func flagsChanged(with e: NSEvent) { if handleCaptureKey(e) { return }; uhidKeyboard?.handleFlagsChanged(with: e) }
+  override func keyUp(with e:NSEvent) {
+    if keysInMacInputMethod.remove(e.keyCode) != nil {return}
+    // A sheet may close on Return/Escape, delivering the release to the mirror
+    // even though its press was handled by a Mac text field.
+    guard deliveredKeys.remove(e.keyCode) != nil,acceptingKeys else {return}
+    if uhidKeyboard?.handleKeyUp(with:e)==true {return}
+    if let kc=MirrorKeyMap.androidKeycode(for:e) {
+      controlSink?(.keycode(kc,action:.up,metaState:MirrorKeyMap.metaState(for:e)))
+    }
+  }
+  override func flagsChanged(with e:NSEvent) {
+    guard acceptingKeys,!handleCaptureKey(e) else {return}
+    uhidKeyboard?.handleFlagsChanged(with:e)
+  }
   override func doCommand(by sel: Selector) {
     func commit() { guard let m = markedText, m.length > 0 else { return }; let t = m.string; markedText = nil; isComposingIME = false; if t.allSatisfy({ $0.isASCII }) { if let u = uhidKeyboard { for ch in t { if let hk = HIDKeyboard.hidKeycode(ascii: ch) { u.sendKey(hk) } } } else { controlSink?(.setClipboard(text: t, paste: true)) } } else { controlSink?(.setClipboard(text: t, paste: true)) } }
     if sel == #selector(insertTab(_:)) { commit(); if let u = uhidKeyboard { u.sendKey(0x2B) } else { controlSink?(.setClipboard(text: "\t", paste: true)) } }

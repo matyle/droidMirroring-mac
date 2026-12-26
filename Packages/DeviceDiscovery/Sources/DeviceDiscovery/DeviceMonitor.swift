@@ -14,7 +14,7 @@ public final class DeviceMonitor: ObservableObject {
   /// Per-serial cache of SDK/manufacturer/model gathered via `getprop`. Skip
   /// re-querying every time host:track-devices pings us; props are static for
   /// the device's session.
-  private var propsCache: [String: (sdk: Int, manufacturer: String)] = [:]
+  private var propsCache: [String: (sdk: Int, manufacturer: String, hardware: String, market: String)] = [:]
   private var lastServerStart = Date.distantPast
 
   public init(adb: ADBClient = ADBClient(), adbBinary: URL? = nil) {
@@ -24,8 +24,8 @@ public final class DeviceMonitor: ObservableObject {
 
   public func start() {
     guard trackTask == nil else { return }
-    bootstrapServer()
     trackTask = Task { [weak self] in
+      await self?.restartServer()
       await self?.trackLoop()
     }
   }
@@ -33,24 +33,6 @@ public final class DeviceMonitor: ObservableObject {
   public func stop() {
     trackTask?.cancel()
     trackTask = nil
-  }
-
-  /// Ensure an `adb` server is running on 127.0.0.1:5037. Without it, host:* commands
-  /// fail with "cannot connect to daemon".
-  private func bootstrapServer() {
-    guard let binary = adbBinary else { return }
-    let process = Process()
-    process.executableURL = binary
-    process.arguments = ["start-server"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = pipe
-    do {
-      try process.run()
-      process.waitUntilExit()
-    } catch {
-      lastError = "adb start-server: \(error)"
-    }
   }
 
   /// Runs `adb start-server` off the main thread, at most every 5 s. A no-op when
@@ -82,7 +64,8 @@ public final class DeviceMonitor: ObservableObject {
       do {
         try await trackOnce()
       } catch {
-        await MainActor.run { self.lastError = "\(error)" }
+        guard !Task.isCancelled else {return}
+        lastError = "\(error)"
         // The adb server doesn't come back by itself after it exits or crashes
         // (it can crash when a USB phone drops), so start it again.
         await restartServer()
@@ -93,18 +76,19 @@ public final class DeviceMonitor: ObservableObject {
 
   private func trackOnce() async throws {
     let conn = ADBConnection()
+    defer {Task {await conn.close()}}
     try await conn.open()
     try await conn.sendCommand("host:track-devices-l")
     while !Task.isCancelled {
       let payload = try await conn.readLengthPrefixedString()
       let parsed = payload.split(separator: "\n").compactMap(ADBClient.parseDeviceLine)
+      let onlineIDs = Set(parsed.filter { $0.state == .online }.map(\.id))
+      propsCache = propsCache.filter {onlineIDs.contains($0.key)}
       let enriched = await enrich(parsed)
-      await MainActor.run {
-        self.devices = enriched
-        self.lastError = nil
-      }
+      guard !Task.isCancelled else {return}
+      if devices != enriched {devices = enriched}
+      if lastError != nil {lastError = nil}
     }
-    await conn.close()
   }
 
   /// Kill any scrcpy server processes left over from a previous crash / hard
@@ -133,14 +117,16 @@ public final class DeviceMonitor: ObservableObject {
         var d = device
         d.androidSDK = cached.sdk
         d.manufacturer = cached.manufacturer
+        d.hardwareSerial = cached.hardware
+        d.marketName = cached.market
         result.append(d)
         continue
       }
       let props = (try? await adb.shell(
-        "getprop ro.build.version.sdk; getprop ro.product.manufacturer",
+        "getprop ro.build.version.sdk; getprop ro.product.manufacturer; getprop ro.serialno; getprop ro.vendor.oplus.market.name; getprop ro.product.marketname",
         serial: device.id
       )) ?? ""
-      let lines = props.split(separator: "\n").map {
+      let lines = props.split(separator: "\n", omittingEmptySubsequences:false).map {
         $0.trimmingCharacters(in: .whitespacesAndNewlines)
       }
       let sdk = lines.first.flatMap { Int($0) } ?? 0
@@ -148,9 +134,13 @@ public final class DeviceMonitor: ObservableObject {
       var d = device
       d.androidSDK = sdk
       d.manufacturer = manufacturer
+      let hardware = lines.count > 2 ? lines[2] : ""
+      let market = lines.dropFirst(3).first(where:{!$0.isEmpty}) ?? ""
+      d.hardwareSerial = hardware
+      d.marketName = market
       if sdk > 0 {
         await MainActor.run {
-          self.propsCache[device.id] = (sdk: sdk, manufacturer: manufacturer)
+          self.propsCache[device.id] = (sdk: sdk, manufacturer: manufacturer, hardware: hardware, market: market)
         }
       }
       result.append(d)

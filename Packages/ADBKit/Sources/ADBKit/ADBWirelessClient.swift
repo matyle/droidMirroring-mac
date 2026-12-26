@@ -1,133 +1,120 @@
 import Foundation
-import SharedModels
+import Darwin
 
-/// Pair / connect / disconnect operations for Android 11+ Wireless ADB.
-///
-/// Implemented by shelling out to the bundled `adb` binary — these flows
-/// use TLS + SPAKE2 cryptography that's impractical to re-implement.
+/// Delegate wireless authentication to the bundled Android platform tools.
 public actor ADBWirelessClient {
-  public enum WirelessError: Error, Sendable, Equatable {
-    case missingMDNS              // no _adb-tls-* services on this network
-    case pairingTimeout           // device didn't respond to the code
-    case pairingInvalidCode       // wrong 6-digit code
-    case pairingSwitchFailed      // device rejected the pairing
-    case connectUnverified        // device known but key not trusted
-    case addressInvalid(String)   // malformed ip:port
-    case adbMissing               // bundled adb not found
-    case adb(stderr: String)      // anything else from adb
+  public enum WirelessError:Error,Sendable,Equatable {
+    case timedOut, refused, unreachable, pairingInvalidCode, pairingSwitchFailed
+    case connectUnverified, addressInvalid, adbMissing, adb(stderr:String)
   }
+  private let adbBinary:URL
+  public init(adbBinary:URL) {self.adbBinary=adbBinary}
 
-  private let adbBinary: URL
-
-  public init(adbBinary: URL) {
-    self.adbBinary = adbBinary
-  }
-
-  /// `adb pair <host>:<port> <6-digit-code>`.
-  /// Returns when adb reports success; throws WirelessError otherwise.
-  public func pair(host: String, port: Int, code: String) async throws {
-    try validate(host: host, port: port)
-    guard code.count == 6, code.allSatisfy(\.isNumber) else {
+  @discardableResult
+  public func pair(host:String,port:Int,code:String) async throws -> String? {
+    try validate(host,port)
+    guard code.count==6,code.allSatisfy({$0.isASCII && $0.isNumber}) else {
       throw WirelessError.pairingInvalidCode
     }
-    print("[wireless] adb pair \(host):\(port) <code>")
-    let result = try await runAdb(["pair", "\(host):\(port)", code], timeout: 20)
-    print("[wireless] pair exit=\(result.status) stdout=\(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) stderr=\(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
-    if result.status != 0 || result.stdout.lowercased().contains("failed") {
-      throw classifyPairing(stdout: result.stdout, stderr: result.stderr)
+    // Keep the pairing secret out of process listings, logs and error messages.
+    let result=try await runAdb(["pair","\(host):\(port)"],input:code,timeout:14)
+    let text=result.text.replacingOccurrences(of:code,with:"******")
+    guard result.status==0,text.lowercased().contains("successfully paired to") else {
+      throw Self.classify(text,pairing:true)
+    }
+    guard let marker=text.range(of:"guid=",options:.caseInsensitive) else {return nil}
+    let guid=String(text[marker.upperBound...].prefix{!$0.isWhitespace && $0 != "]"})
+    return guid.isEmpty ? nil:guid
+  }
+
+  // The CLI can report success for an offline transport. The UI must also
+  // observe this exact phone in track-devices before reporting success.
+  public func connect(host:String,port:Int) async throws {
+    try validate(host,port)
+    let result=try await runAdb(["connect","\(host):\(port)"],timeout:8)
+    let text=result.text.lowercased()
+    guard result.status==0,text.contains("connected to "),!text.contains("failed"),
+          !text.contains("cannot"),!text.contains("disconnected") else {
+      throw Self.classify(result.text,pairing:false)
     }
   }
 
-  /// `adb connect <host>:<port>`.
-  public func connect(host: String, port: Int) async throws {
-    try validate(host: host, port: port)
-    print("[wireless] adb connect \(host):\(port)")
-    let result = try await runAdb(["connect", "\(host):\(port)"], timeout: 10)
-    print("[wireless] connect exit=\(result.status) stdout=\(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) stderr=\(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
-    let combined = (result.stdout + result.stderr).lowercased()
-    if combined.contains("failed") || combined.contains("cannot") {
-      throw classifyConnect(text: combined)
+  public func disconnect(host:String,port:Int) async throws {
+    try validate(host,port)
+    _=try await runAdb(["disconnect","\(host):\(port)"],timeout:5)
+  }
+
+  public func disconnectService(_ name:String) async throws {
+    guard name.contains("._adb"),!name.hasPrefix("-"),!name.utf8.contains(0) else {throw WirelessError.addressInvalid}
+    _=try await runAdb(["disconnect",name],timeout:5)
+  }
+
+  public func mdnsServices() async throws ->String {
+    let result=try await runAdb(["mdns","services"],timeout:3)
+    return result.status==0 ? result.text:""
+  }
+
+  private func validate(_ host:String,_ port:Int) throws {
+    var ip=in_addr()
+    guard !host.utf8.contains(0),inet_pton(AF_INET,host,&ip)==1,(1...65535).contains(port)
+      else {throw WirelessError.addressInvalid}
+  }
+
+  struct AdbResult:Sendable {
+    let status:Int32
+    let text:String
+  }
+
+  func runAdb(_ args:[String],input:String?=nil,timeout:TimeInterval) async throws ->AdbResult {
+    guard FileManager.default.isExecutableFile(atPath:adbBinary.path) else {throw WirelessError.adbMissing}
+    try Task.checkCancellation()
+    let process=Process()
+    process.executableURL=adbBinary
+    process.arguments=args
+    let output=Pipe(), secret=Pipe()
+    process.standardOutput=output
+    process.standardError=output
+    process.standardInput=secret
+    // Install the exit notification before launching even a short-lived client.
+    // waitUntilExit on a different worker can miss the original run loop wakeup.
+    let (exits,report)=AsyncStream.makeStream(of:Int32.self)
+    process.terminationHandler = { finished in
+      report.yield(finished.terminationStatus)
+      report.finish()
     }
-  }
-
-  /// `adb disconnect <host>:<port>`. Best-effort.
-  public func disconnect(host: String, port: Int) async throws {
-    try validate(host: host, port: port)
-    _ = try await runAdb(["disconnect", "\(host):\(port)"], timeout: 5)
-  }
-
-  // MARK: helpers
-
-  private func validate(host: String, port: Int) throws {
-    guard !host.isEmpty else { throw WirelessError.addressInvalid("host empty") }
-    guard (1...65_535).contains(port) else { throw WirelessError.addressInvalid("port \(port) out of range") }
-  }
-
-  private struct AdbResult {
-    let status: Int32
-    let stdout: String
-    let stderr: String
-  }
-
-  private func runAdb(_ args: [String], timeout: TimeInterval) async throws -> AdbResult {
-    guard FileManager.default.fileExists(atPath: adbBinary.path) else {
-      throw WirelessError.adbMissing
-    }
-    let process = Process()
-    process.executableURL = adbBinary
-    process.arguments = args
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    process.standardOutput = outPipe
-    process.standardError = errPipe
-
     try process.run()
-
-    // Kill the process if it overruns; pairing in particular can hang waiting on user input.
-    let killer = Task { @Sendable in
-      try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-      if process.isRunning { process.terminate() }
+    if let input {try? secret.fileHandleForWriting.write(contentsOf:Data((input+"\n").utf8))}
+    try? secret.fileHandleForWriting.close()
+    let timer=Task.detached {
+      do {try await Task.sleep(for:.seconds(timeout))} catch {return}
+      if process.isRunning {process.terminate()}
     }
-
-    return try await withCheckedThrowingContinuation { cont in
-      DispatchQueue.global(qos: .userInitiated).async {
-        process.waitUntilExit()
-        killer.cancel()
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        cont.resume(returning: AdbResult(
-          status: process.terminationStatus,
-          stdout: String(data: outData, encoding: .utf8) ?? "",
-          stderr: String(data: errData, encoding: .utf8) ?? ""
-        ))
+    defer { timer.cancel() }
+    let response:AdbResult=await withTaskCancellationHandler {
+      let data:Data=await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos:.userInitiated).async {
+          continuation.resume(returning:output.fileHandleForReading.readDataToEndOfFile())
+        }
       }
+      var iterator=exits.makeAsyncIterator()
+      let status=await iterator.next() ?? -1
+      return AdbResult(status:status,text:String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines))
+    } onCancel: {
+      if process.isRunning {process.terminate()}
     }
+    try Task.checkCancellation()
+    if process.terminationReason == .uncaughtSignal {throw WirelessError.timedOut}
+    return response
   }
 
-  private func classifyPairing(stdout: String, stderr: String) -> WirelessError {
-    let text = (stdout + stderr).lowercased()
-    if text.contains("connection refused") || text.contains("timeout") || text.contains("timed out") {
-      return .pairingTimeout
-    }
-    if text.contains("wrong password") || text.contains("invalid") {
-      return .pairingInvalidCode
-    }
-    if text.contains("not found") || text.contains("cannot resolve") {
-      return .missingMDNS
-    }
-    return .pairingSwitchFailed
-  }
-
-  private func classifyConnect(text: String) -> WirelessError {
-    if text.contains("missing port") || text.contains("malformed") {
-      return .addressInvalid(text)
-    }
-    if text.contains("not authorized") || text.contains("unverified") || text.contains("not trusted") {
-      return .connectUnverified
-    }
-    if text.contains("connection refused") || text.contains("no route") || text.contains("timeout") {
-      return .pairingTimeout
-    }
-    return .adb(stderr: text)
+  static func classify(_ message:String,pairing:Bool)->WirelessError {
+    let text=message.lowercased()
+    if text.contains("no route") || text.contains("unreachable") || text.contains("not permitted") {return .unreachable}
+    if text.contains("refused") {return .refused}
+    if text.contains("timed out") || text.contains("timeout") {return .timedOut}
+    if text.contains("wrong password") || text.contains("invalid pairing") {return .pairingInvalidCode}
+    if text.contains("authenticate") || text.contains("not authorized") || text.contains("unverified") || text.contains("not trusted") {return .connectUnverified}
+    if pairing {return .pairingSwitchFailed}
+    return .adb(stderr:String(message.suffix(180)))
   }
 }

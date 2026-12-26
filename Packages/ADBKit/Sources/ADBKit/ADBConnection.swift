@@ -16,7 +16,9 @@ public actor ADBConnection {
   private let nw: NWConnection
   private var open = false
 
-  public init(host: String = "127.0.0.1", port: Int = 5037) {
+  nonisolated let deviceSerial: String?
+  public init(host: String = "127.0.0.1", port: Int = 5037, deviceSerial: String? = nil) {
+    self.deviceSerial = deviceSerial
     let endpointPort = NWEndpoint.Port(rawValue: UInt16(port))!
     let endpointHost = NWEndpoint.Host(host)
     let params: NWParameters = .tcp

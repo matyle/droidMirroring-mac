@@ -46,7 +46,7 @@ public actor ADBClient {
   /// `host:transport:<serial>` switches the connection to the device. After this,
   /// the next `sendCommand` runs on-device (shell:, sync:, framebuffer:, …).
   private func attach(to serial: String) async throws -> ADBConnection {
-    let conn = ADBConnection(host: config.serverHost, port: config.serverPort)
+    let conn = ADBConnection(host: config.serverHost, port: config.serverPort, deviceSerial:serial)
     try await conn.open()
     try await conn.sendCommand("host:transport:\(serial)")
     return conn

@@ -25,8 +25,8 @@ final class MirrorWindowController: NSWindowController {
   private var isRecording = false
   private var isClipboardSyncing = true     // default ON, AndroMeld-style
   private var isScreenOff = false
-  /// When true, the phone display stays lit and auto-screen-off is suppressed.
-  private var isStayOn = false
+  private var panelRequest:Task<Void,Never>?
+  private var didBindPanel = false
   /// "mac" | "phone" | "none" — persisted in UserDefaults
   private var audioOutput: String {
     get { UserDefaults.standard.string(forKey: "mirror.audioOutput") ?? "mac" }
@@ -40,7 +40,7 @@ final class MirrorWindowController: NSWindowController {
   // display state so the UI doesn't drift after the user manually unlocks.
   private let adb = ADBClient()
   private var screenStatePoller: Timer?
-  private var autoScreenOffEnabled = false   // whether the user wants auto-off
+
   /// Phone is asleep (not just its panel powered off): touches and keys are dropped
   /// until it wakes, and the mirror shows black.
   private var isDeviceAsleep = false
@@ -49,10 +49,11 @@ final class MirrorWindowController: NSWindowController {
   /// back to "phone" mode so we don't leave the phone permanently silent.
   private var savedDeviceVolume: Int?
 
-  // iPhone-Mirroring-style chrome auto-hide.
-  private var chromeRevealed = false
-  private var chromeHideTimer: Timer?
-  private var mouseMonitor: Any?
+  var onWindowClose:(()->Void)?
+  private var shutdown:Task<Void,Never>?
+  private var closeObserver:NSObjectProtocol?
+  private let appPicker=PhoneAppPicker()
+  private var findField:Task<Void,Never>?
   private var uhidKeyboard: UHIDKeyboardManager?
   private var dropHighlightView: NSView?
   private var toastPill: NSVisualEffectView?
@@ -69,7 +70,8 @@ final class MirrorWindowController: NSWindowController {
   private static let chromeStrip: CGFloat = 32
 
   /// Set by SessionCoordinator after the controller is created.
-  var deviceSerial: String?
+  var phoneID: String?
+  var deviceSerial: String? { didSet {overlayBar?.setSerial(deviceSerial)} }
   /// True while the session is being torn down and relaunched (audio mode
   /// change). Prevents `bindControl()` from re-applying audio / auto-screen-off
   /// on the fresh session so the window keeps its current state.
@@ -80,8 +82,9 @@ final class MirrorWindowController: NSWindowController {
     self.renderer = renderer
     self.eventView = MirrorEventView(layer: renderer.layer)
     self.session = MirrorSession { pixelBuffer, pts in
-      renderer.render(pixelBuffer: pixelBuffer)
+      renderer.renderLatest(pixelBuffer: pixelBuffer)
     }
+    renderer.meter = session.meter
     self.deviceDisplayName = deviceName.isEmpty ? "Mirror" : deviceName
 
     let window = NSWindow(
@@ -146,7 +149,14 @@ final class MirrorWindowController: NSWindowController {
     window.center()
     super.init(window: window)
 
-    NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in self?.saveWindowFrame() }
+    window.contentMinSize=CGSize(width:320,height:240)
+    closeObserver=NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.saveWindowFrame()
+        self?.onWindowClose?()
+        self?.beginShutdown()
+      }
+    }
 
     // Custom HUD-style overlay bar in the chrome strip above the bezel.
     // Floats next to (not over) the device content.
@@ -157,7 +167,7 @@ final class MirrorWindowController: NSWindowController {
     container.addSubview(overlay)
     overlay.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
-      overlay.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      overlay.trailingAnchor.constraint(equalTo: container.trailingAnchor,constant:-5),
       overlay.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
     ])
 
@@ -220,6 +230,19 @@ final class MirrorWindowController: NSWindowController {
     self.toastPill = pill
     self.toastLabel = label
 
+    let hintView = SwipeFeedback()
+    screenClip.addSubview(hintView)
+    hintView.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      hintView.centerXAnchor.constraint(equalTo:screenClip.centerXAnchor),
+      hintView.bottomAnchor.constraint(equalTo:screenClip.bottomAnchor,constant:-22),
+      hintView.widthAnchor.constraint(equalToConstant:186),
+      hintView.heightAnchor.constraint(equalToConstant:36)
+    ])
+    eventView.onSwipeHint = { [weak hintView] hint in hintView?.show(hint) }
+    eventView.onThreeFinger = { [weak self] in self?.navigate($0) }
+    eventView.onDirectInput = { [weak self] in self?.resetNavigation() }
+    eventView.onInterruptSearch={ [weak self] in self?.findField?.cancel() }
     eventView.onDragHoverChanged = { [weak self] hovering in
       self?.dropHighlightView?.isHidden = !hovering
       if hovering {
@@ -238,62 +261,48 @@ final class MirrorWindowController: NSWindowController {
       }
     }
 
-    // Hide all chrome by default; cursor near the top edge fades it back in.
-    DispatchQueue.main.async { [weak self] in
-      self?.setChrome(revealed: false, animated: false)
-      window.invalidateShadow()
-    }
-    let mask: NSEvent.EventTypeMask = [
-      .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-      .leftMouseDragged, .scrollWheel, .keyDown,
-    ]
-    mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-      if let self, event.window === self.window {
-        // ⌘. — toggle the More panel (keyboard shortcut).
-        if event.type == .keyDown,
-           event.keyCode == 47,   // "." key
-           event.modifierFlags.contains(.command) {
-          Task { @MainActor in
-            if let moreBtn = self.overlayBar?.moreButton {
-              self.showMoreMenu(anchor: moreBtn)
-            }
-          }
-          return nil  // consume the event
-        }
-        Task { @MainActor in self.handleMouseMoved(event) }
-      }
-      return event
-    }
+    // The application-local ShortcutRouter handles all key equivalents.
+    window.title="投屏 · "+deviceDisplayName
+    window.setAccessibilityLabel("手机投屏 "+deviceDisplayName)
   }
 
   required init?(coder: NSCoder) { fatalError() }
 
   override func close() {
+    saveWindowFrame()
+    beginShutdown()
+    super.close()
+  }
+
+  func endSession() async {
+    beginShutdown()
+    await shutdown?.value
+  }
+
+  private func beginShutdown() {
+    guard shutdown==nil else {return}
+    if let closeObserver {NotificationCenter.default.removeObserver(closeObserver); self.closeObserver=nil}
+    findField?.cancel()
+    appPicker.close()
+    eventView.cancelKeyboardScroll()
+    morePopover?.performClose(nil)
+    session.onUnexpectedDisconnect=nil
+    resetNavigation()
     uhidKeyboard?.destroy(); uhidKeyboard = nil
     controlQueue?.finish(); controlQueue = nil
     screenStatePoller?.invalidate()
     screenStatePoller = nil
-    if let monitor = mouseMonitor {
-      NSEvent.removeMonitor(monitor)
-      mouseMonitor = nil
-    }
-    chromeHideTimer?.invalidate()
-    chromeHideTimer = nil
     clipboardBridge?.stop()
     clipboardBridge = nil
     notificationBridge?.stop()
     notificationBridge = nil
-    Task {
+    shutdown = Task {
       if recorder.isRecording {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
           recorder.stop { _ in cont.resume() }
         }
       }
-      // Restore screen power before tearing down so we don't leave the device
-      // dark after disconnect. Use setScreenPowerMode(NORMAL) for a clean wake.
-      if isScreenOff, let writer = await session.control {
-        try? await writer.send(.setScreenPowerMode(2))  // NORMAL — restore full power
-      }
+      await restorePanelBeforeStop()
       // Restore device media volume if we muted it for "mac" audio mode.
       if let serial = deviceSerial, let vol = savedDeviceVolume {
         try? await adb.shell("media volume --stream 3 --set \(vol)", serial: serial)
@@ -301,7 +310,6 @@ final class MirrorWindowController: NSWindowController {
       }
       await session.stop()
     }
-    super.close()
   }
 
   // MARK: bind
@@ -317,19 +325,21 @@ final class MirrorWindowController: NSWindowController {
     // Apply user preferences from Settings → Mirror.
     let defaults = UserDefaults.standard
     let clipboardOn = defaults.object(forKey: "mirror.clipboardSync") as? Bool ?? true
-    // Default ON — saves the phone from rendering its own panel + the mirror
-    // simultaneously, which is the dominant heat source.
-    let autoScreenOff = defaults.object(forKey: "mirror.autoScreenOff") as? Bool ?? true
-
     let (messages, queue) = AsyncStream.makeStream(of: ControlMessage.self)
-    Task { for await msg in messages { try? await writer.send(msg) } }
+    Task.detached(priority:.userInitiated) { for await msg in messages { try? await writer.send(msg) } }
 
     await MainActor.run {
       self.isClipboardSyncing = clipboardOn
-      self.autoScreenOffEnabled = autoScreenOff
       self.controlQueue?.finish()
       self.controlQueue = queue
-      self.eventView.controlSink = { queue.yield($0) }
+      let serial = self.deviceSerial
+      self.eventView.controlSink = { message in
+        if let serial, message.type == .injectScrollEvent ||
+           (message.type == .injectTouchEvent && message.payload.first != TouchAction.hoverMove.rawValue) {
+          SyncTraffic.shared.noteInput(serial:serial)
+        }
+        queue.yield(message)
+      }
       self.eventView.wakeIfAsleep = { [weak self] in self?.wakeIfAsleep() ?? false }
       if let reader {
         let bridge = ClipboardBridge(writer: writer, reader: reader)
@@ -341,17 +351,12 @@ final class MirrorWindowController: NSWindowController {
       self.window?.toolbar?.validateVisibleItems()
     }
 
-    // Privacy preference — black out the device screen right after the first
-    // frame so we don't surprise the user by displaying their lock screen.
-    // Use setScreenPowerMode(0) to keep the virtual display rendering so the
-    // Mac mirror stays alive while the phone panel is dark.
-    // Skipped on session restart — the window already has its real screen state.
-    if !isRestarting, autoScreenOff {
-      try? await writer.send(.setScreenPowerMode(0))  // OFF — panel dark, display still rendering
-      await MainActor.run {
-        self.isScreenOff = true
-        self.window?.toolbar?.validateVisibleItems()
-      }
+    // Apply the opt-in once per window, never on rotate, reconnect or polling.
+    let initialBinding = !didBindPanel
+    didBindPanel = true
+    isScreenOff = false
+    if initialBinding && defaults.bool(forKey:"mirror.autoScreenOff") {
+      requestPanel(on:false)
     }
 
     // Start polling the device's real screen state so the UI stays in sync
@@ -366,13 +371,6 @@ final class MirrorWindowController: NSWindowController {
       await MainActor.run { self.applyAudioOutput(self.audioOutput) }
     }
     isRestarting = false
-
-    // Wake screen on reconnect if already off — prevents deep sleep from re-applying screen-off
-    if !isRestarting, autoScreenOff {
-      let alreadyOff = await queryDeviceAsleep(serial: deviceSerial ?? "") ?? isScreenOff
-      if alreadyOff { try? await writer.send(.setScreenPowerMode(2)); await MainActor.run { self.isScreenOff = false } }
-      else { try? await writer.send(.setScreenPowerMode(0)); await MainActor.run { self.isScreenOff = true } }
-    }
 
     if let serial = deviceSerial {
       await MainActor.run {
@@ -391,15 +389,108 @@ final class MirrorWindowController: NSWindowController {
 
   // MARK: actions (wired from MirrorOverlayBar / window menu / keyboard)
 
-  @objc private func takeScreenshot() {
-    guard let buffer = renderer.lastPixelBuffer else { return }
+
+  func performPhoneAction(_ action:PhoneAction) {
+    guard let window,window.isKeyWindow,shutdown==nil,let serial=deviceSerial else {return}
+    findField?.cancel()
+    switch action {
+    case .more:
+      if let button=overlayBar?.moreButton {showMoreMenu(anchor:button)}
+      return
+    case .pin: togglePin();showToast(isPinned ? "投屏已置顶":"已取消置顶");return
+    case .stats:
+      if let device=SessionCoordinator.shared.connected.first(where:{$0.id==serial}) {PinnedStats.shared.toggle(device)}
+      return
+    case .refresh:
+      if let device=SessionCoordinator.shared.connected.first(where:{$0.id==serial}) {
+        Task {await SessionCoordinator.shared.refreshActiveDisplay(for:device)}
+      }
+      return
+    case .wake:requestPanel(on:true);return
+    case .sleepPanel:requestPanel(on:false);return
+    case .record:
+      let starting = !recorder.isRecording
+      toggleRecord()
+      if starting && recorder.isRecording {showToast("正在录屏")}
+      return
+    case .screenshot:takeScreenshot(reveal:false);return
+    case .mirror,.dashboard,.album,.files,.shortcuts:return
+    default:break
+    }
+    guard phoneReady else {showToast("投屏连接尚未就绪");return}
+    SyncTraffic.shared.noteInput(serial:serial)
+    if action != .findApp && wakeIfAsleep() {return}
+    switch action {
+    case .back:sendBack()
+    case .home:navigate(.home)
+    case .recents:navigate(.overview)
+    case .down:navigate(.down)
+    case .findApp:
+      resetNavigation()
+      appPicker.show(parent:window,serial:serial) { [weak self] package in
+        guard let self,self.deviceSerial==serial,self.phoneReady,NSApp.isActive else {return}
+        self.resetNavigation()
+        self.controlQueue?.yield(.startApp(package))
+      }
+    case .quickSettings:openControlCenter()
+    case .search:requestAppSearch()
+    case .paste:
+      guard let text=NSPasteboard.general.string(forType:.string),!text.isEmpty else {
+        showToast("Mac 剪贴板中没有文字");return
+      }
+      guard text.utf8.count<=65536 else {showToast("文字过长，请分段粘贴");return}
+      controlQueue?.yield(.setClipboard(text:text,paste:true))
+    case .scrollUp,.scrollDown,.swipeLeft,.swipeRight:eventView.browse(action)
+    case .notifications:expandNotifications()
+    case .collapse:resetNavigation();controlQueue?.yield(.collapsePanels())
+    case .louder:volumeUp()
+    case .quieter:volumeDown()
+    case .rotate:rotateDevice()
+    default:break
+    }
+  }
+
+  private var phoneReady:Bool {
+    return session.state == .streaming && controlQueue != nil && !isRestarting && shutdown==nil
+  }
+
+  private func requestAppSearch() {
+    resetNavigation()
+    guard UserDefaults.standard.object(forKey:"phone.searchHeader") as? Bool ?? true,
+          let buffer=renderer.lastPixelBuffer,let header=SearchHeader(buffer) else {tapAndroidKey(84);return}
+    let start=ProcessInfo.processInfo.systemUptime
+    let serial=deviceSerial
+    findField=Task { [weak self] in
+      guard !Task.isCancelled else {return}
+      let target=await Task.detached(priority:.userInitiated) {header.locate()}.value
+      guard let self,!Task.isCancelled,phoneReady,serial==deviceSerial,
+            NSApp.isActive,window?.isKeyWindow==true,window?.firstResponder===eventView,
+            window?.attachedSheet==nil,ProcessInfo.processInfo.systemUptime-start<1.5,
+            let frame=renderer.lastPixelBuffer,let current=SearchHeader(frame) else {return}
+      if let target {
+        guard header.matches(current,around:target) else {showToast("页面已变化，请重新搜索");return}
+        eventView.focusSearchField(at:target)
+      } else {
+        tapAndroidKey(84)
+        showToast("已发送搜索键，无响应时请点搜索框")
+      }
+    }
+  }
+
+  private func tapAndroidKey(_ code:Int32) {
+    controlQueue?.yield(.keycode(code,action:.down))
+    controlQueue?.yield(.keycode(code,action:.up))
+  }
+
+  private func takeScreenshot(reveal:Bool=true) {
+    guard let buffer = renderer.lastPixelBuffer else {showToast("画面尚未就绪");return}
     let dir = pictureRoot()
     let stamp = ISO8601DateFormatter().string(from: Date())
       .replacingOccurrences(of: ":", with: "-")
-    let url = dir.appendingPathComponent("Screenshot-\(stamp).png")
+    let url = dir.appendingPathComponent("Screenshot-\(stamp)-\(UUID().uuidString.prefix(5)).png")
     do {
       try Screenshotter.savePNG(pixelBuffer: buffer, to: url)
-      NSWorkspace.shared.activateFileViewerSelecting([url])
+      if reveal {NSWorkspace.shared.activateFileViewerSelecting([url])} else {showToast("截图已保存到 Mac 图片目录")}
     } catch {
       showAlert(error)
     }
@@ -433,54 +524,162 @@ final class MirrorWindowController: NSWindowController {
     window?.level = isPinned ? .floating : .normal
   }
 
-  @objc private func wakeDevice() {
-    if wakeIfAsleep() { return }
-    // Use setScreenPowerMode(NORMAL) to properly wake the device screen
-    isScreenOff = false
-    window?.toolbar?.validateVisibleItems()
-    Task {
-      if let writer = await session.control {
-        try? await writer.send(.setScreenPowerMode(2))  // NORMAL — wake screen
+  // scrcpy 5.1 uses a boolean. Android Wakefulness can remain Awake while
+  // SurfaceFlinger has the built-in panel turned off for mirroring.
+  private func panelOn(_ serial:String) async -> Bool? {
+    let command = "dumpsys SurfaceFlinger --displays | awk '/^Display [0-9]+/{p=1} /^Virtual Display/{p=0} p && /powerMode=/{print; exit}'"
+    guard let text = try? await adb.shell(command,serial:serial) else { return nil }
+    if text.contains("powerMode=On") {return true}
+    if text.contains("powerMode=Off") {return false}
+    return nil
+  }
+
+  func restorePanelBeforeStop() async {
+    panelRequest?.cancel()
+    panelRequest=nil
+    if isScreenOff, let writer=session.control {
+      try? await writer.send(.setScreenPowerMode(1))
+      isScreenOff=false
+    }
+  }
+
+  func requestPanel(on:Bool) {
+    guard let serial=deviceSerial,let writer=session.control else {
+      showToast("投屏未连接"); return
+    }
+    panelRequest?.cancel()
+    if on {
+      lastWakeRequest=Date()
+      isDeviceAsleep=false
+    } else {isScreenOff=true}
+    panelRequest=Task { [weak self] in
+      guard let self, !Task.isCancelled else {return}
+      do {
+        try await writer.send(.setScreenPowerMode(on ? 1 : 0))
+        try Task.checkCancellation()
+        if on {
+          try await writer.send(.keycode(224,action:.down))
+          try await writer.send(.keycode(224,action:.up))
+          try await Task.sleep(for:.milliseconds(180))
+          try await writer.send(.setScreenPowerMode(1))
+        }
+        try await Task.sleep(for:.milliseconds(350))
+        let actual=await panelOn(serial)
+        try Task.checkCancellation()
+        guard session.control === writer else {return}
+        isScreenOff = !(actual ?? on)
+        if on && actual == false {
+          showToast("正在重新连接以恢复亮屏")
+          isRestarting=true
+          panelRequest=nil
+          await SessionCoordinator.shared.restartMirror(for:serial)
+          return
+        }
+        if let actual {showToast(actual ? "手机屏幕已亮起":"手机屏幕已关闭")}
+        else {showToast(on ? "已请求亮屏":"已请求息屏")}
+      } catch {
+        if !Task.isCancelled {showToast("屏幕控制失败，请重新连接")}
       }
     }
   }
 
   @objc private func sendBack() {
-    Task {
-      if let writer = await session.control {
-        try? await writer.send(.backOrScreenOn(action: .down))
-        try? await writer.send(.backOrScreenOn(action: .up))
-      }
-    }
+    resetNavigation()
+    controlQueue?.yield(.backOrScreenOn(action:.down))
+    controlQueue?.yield(.backOrScreenOn(action:.up))
   }
 
   @objc private func sendHome() {
-    sendKey(action: .down, code: 3)   // KEYCODE_HOME
-    sendKey(action: .up, code: 3)
+    resetNavigation()
+    controlQueue?.yield(.keycode(3,action:.down))
+    controlQueue?.yield(.keycode(3,action:.up))
   }
 
-  @objc private func sendRecents() {
-    sendKey(action: .down, code: 187) // KEYCODE_APP_SWITCH
-    sendKey(action: .up, code: 187)
+  private var requestedRecents = false
+  private var overviewSentAt:TimeInterval = -.infinity
+  private var navigation: Task<Void,Never>?
+  private func resetNavigation() {
+    findField?.cancel()
+    findField=nil
+    navigation?.cancel()
+    navigation=nil
+    requestedRecents=false
+  }
+  private func openControlCenter() {
+    guard !wakeIfAsleep() else {return}
+    resetNavigation()
+    controlQueue?.yield(.expandSettingsPanel())
   }
 
-  @objc private func expandNotifications() {
-    Task {
-      if let writer = await session.control {
-        try? await writer.send(.expandNotificationPanel())
+  private func navigate(_ direction:RecentSwipe.Direction) {
+    guard let serial=deviceSerial, !wakeIfAsleep() else {return}
+    SyncTraffic.shared.noteInput(serial:serial)
+    if direction == .home {
+      controlQueue?.yield(.collapsePanels())
+      sendHome()
+      return
+    }
+    navigation?.cancel()
+    // Opening recents must never wait for dumpsys. Ignore repeated releases
+    // while Android is animating, and handle the inverse gesture immediately.
+    let justOpened = requestedRecents && ProcessInfo.processInfo.systemUptime - overviewSentAt < 3
+    if direction == .overview && !requestedRecents { sendRecents(); return }
+    if justOpened {
+      if direction == .down { sendHome() }
+      return
+    }
+    navigation=Task { [weak self] in
+      guard let self else {return}
+      // Only the launcher state and a classification leave the phone.
+      let probe = """
+      focus=$(dumpsys window displays | awk '/mCurrentFocus=Window/{print;found=1;exit} /mFocusedApp=ActivityRecord/{app=$0} END{if (!found) print app}' 2>/dev/null)
+      case "$focus" in
+        *RecentsActivity*|*recents.Recents*) echo OVERVIEW_ACTIVE; exit ;;
+        "") echo UNKNOWN; exit ;;
+      esac
+      home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1)
+      case "$focus" in
+        *"${home%/*}/"*|*com.android.launcher/*|*com.oppo.launcher/*|*com.android.launcher3/*|*com.miui.home/*|*com.sec.android.app.launcher/*|*com.google.android.apps.nexuslauncher/*)
+          echo LAUNCHER
+          case "$home" in
+            */*) timeout 1 dumpsys activity "$home" 2>/dev/null | awk '/Current state: Overview/{print "OVERVIEW_ACTIVE";exit} /Current state: Normal/{print "HOME_ACTIVE";exit}' ;;
+          esac ;;
+        *) echo OTHER ;;
+      esac
+      """
+      let report=(try? await adb.shell(probe,serial:serial)) ?? ""
+      guard !Task.isCancelled, window?.isVisible == true else {return}
+      let screen=PhoneSurface.current(report,requestedRecents:requestedRecents)
+      if CommandLine.arguments.contains("--check-mirror-metrics") {print("NAV",direction,screen)}
+      switch direction {
+      case .home: break
+      case .overview:
+        if screen != .recentTasks {sendRecents()}
+      case .down:
+        if screen == .recentTasks || (screen == .unknown && requestedRecents) {sendHome()}
+        else if screen == .home {openControlCenter()}
+        else if screen == .unknown {showToast("未识别到桌面，可从更多打开控制中心")}
+        else {requestedRecents=false}
       }
     }
   }
 
-  @objc private func volumeUp() {
-    sendKey(action: .down, code: 24)  // KEYCODE_VOLUME_UP
-    sendKey(action: .up, code: 24)
+  @objc private func sendRecents() {
+    guard !wakeIfAsleep() else {return}
+    navigation?.cancel()
+    requestedRecents=true
+    overviewSentAt=ProcessInfo.processInfo.systemUptime
+    controlQueue?.yield(.keycode(187,action:.down))
+    controlQueue?.yield(.keycode(187,action:.up))
   }
 
-  @objc private func volumeDown() {
-    sendKey(action: .down, code: 25)  // KEYCODE_VOLUME_DOWN
-    sendKey(action: .up, code: 25)
+  @objc private func expandNotifications() {
+    resetNavigation()
+    controlQueue?.yield(.expandNotificationPanel())
   }
+
+  @objc private func volumeUp() {tapAndroidKey(24)}
+  @objc private func volumeDown() {tapAndroidKey(25)}
 
   // MARK: Toast HUD & Drag-and-Drop
 
@@ -517,11 +716,14 @@ final class MirrorWindowController: NSWindowController {
 
   private func handleDroppedFiles(_ urls: [URL]) {
     guard let serial = deviceSerial else { return }
+    let installs = urls.filter { ["apk","xapk"].contains($0.pathExtension.lowercased()) }
+    let uploads = urls.filter { !installs.contains($0) }
+    if !uploads.isEmpty, let device=SessionCoordinator.shared.connected.first(where:{$0.id==serial}) {
+      SessionCoordinator.shared.openFiles(for:device).uploadToDownloads(uploads)
+    }
     Task {
-      for url in urls {
-        let name = url.lastPathComponent
-        let ext = url.pathExtension.lowercased()
-        if ext == "apk" || ext == "xapk" {
+      for url in installs {
+          let name = url.lastPathComponent
           showToast(String(localized: "Installing \(name)…"), autoHide: false)
           do {
             guard let adbBin = try ResourceLocator.scrcpyResources().adbBinary else {
@@ -534,33 +736,12 @@ final class MirrorWindowController: NSWindowController {
             log.error("APK install failed for \(name): \(error.localizedDescription, privacy: .public)")
             showToast(String(localized: "Install failed: \(name)"))
           }
-        } else {
-          showToast(String(localized: "Sending \(name)…"), autoHide: false)
-          do {
-            let conn = try await adb.openSyncTransport(serial: serial)
-            let sync = SyncSession(connection: conn)
-            let remote = "/sdcard/Download/\(name)"
-            try await sync.send(url, to: remote)
-            try? await sync.quit()
-            let escaped = remote.replacingOccurrences(of: "'", with: "'\\''")
-            _ = try? await adb.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://\(escaped)'", serial: serial)
-            showToast(String(localized: "Sent \(name) → Downloads"))
-          } catch {
-            log.error("File push failed for \(name): \(error.localizedDescription, privacy: .public)")
-            showToast(String(localized: "Send failed: \(name)"))
-          }
-        }
+
       }
     }
   }
 
-  @objc private func rotateDevice() {
-    Task {
-      if let writer = await session.control {
-        try? await writer.send(.rotateDevice())
-      }
-    }
-  }
+  @objc private func rotateDevice() {controlQueue?.yield(.rotateDevice())}
 
   @objc private func toggleClipboardSync() {
     isClipboardSyncing.toggle()
@@ -650,50 +831,6 @@ final class MirrorWindowController: NSWindowController {
     } catch {}
   }
 
-  @objc private func toggleScreenOff() {
-    if wakeIfAsleep() { return }
-    // Flip to the *desired* state — the poller will reconcile if the device
-    // doesn't match (e.g. user already unlocked manually).
-    let turnOff = !isScreenOff
-    isScreenOff = turnOff
-    window?.toolbar?.validateVisibleItems()
-    Task {
-      if let writer = await session.control {
-        // setScreenPowerMode: 0=OFF (panel dark, display still renders for mirror)
-        //                     2=NORMAL (full wake)
-        try? await writer.send(.setScreenPowerMode(turnOff ? 0 : 2))
-      }
-    }
-  }
-
-  /// Toggle "Stay On" — keeps the phone display lit and suppresses auto-off.
-  /// Turning it off restores the auto-screen-off preference from Settings.
-  @objc private func toggleStayOn() {
-    isStayOn.toggle()
-    if isStayOn {
-      autoScreenOffEnabled = false
-      isScreenOff = false
-      Task {
-        if let writer = await session.control {
-          try? await writer.send(.setScreenPowerMode(2))  // NORMAL — wake screen
-        }
-      }
-    } else {
-      // Restore the user's auto-screen-off preference.
-      let autoOff = UserDefaults.standard.object(forKey: "mirror.autoScreenOff") as? Bool ?? true
-      autoScreenOffEnabled = autoOff
-      if autoOff {
-        isScreenOff = true
-        Task {
-          if let writer = await session.control {
-            try? await writer.send(.setScreenPowerMode(0))  // OFF
-          }
-        }
-      }
-    }
-    window?.toolbar?.validateVisibleItems()
-  }
-
   /// Change the max-FPS preset. Persists to UserDefaults and restarts the
   /// scrcpy session so the new frame rate takes effect on the device.
   private func changeFps(_ fps: Int) {
@@ -705,38 +842,15 @@ final class MirrorWindowController: NSWindowController {
 
   // MARK: screen-state poller
 
-  /// Poll the phone's real screen state via ADB so `isScreenOff` (and therefore
-  /// the Sleep/Wake button label) always reflects reality — even when the user
-  /// unlocks the device manually.
+  // Read-only. System sleep and manually blanking the panel are independent.
   private func startScreenStatePoller() {
     screenStatePoller?.invalidate()
-    screenStatePoller = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-      guard let self, let serial = self.deviceSerial else { return }
-      Task.detached { [weak self] in
-        guard let self else { return }
-        let queriedAt = Date()
-        guard let actuallyOff = await self.queryDeviceAsleep(serial: serial) else { return }
-        let wantsAutoOff = await self.autoScreenOffEnabled
-        await MainActor.run {
-          // A reading taken before the last wake request predates that wake.
-          if (queriedAt > self.lastWakeRequest || !actuallyOff), self.isDeviceAsleep != actuallyOff {
-            log.notice("phone \(actuallyOff ? "asleep" : "awake", privacy: .public)")
-            self.isDeviceAsleep = actuallyOff
-          }
-          let changed = self.isScreenOff != actuallyOff
-          if changed {
-            self.isScreenOff = actuallyOff
-            self.window?.toolbar?.validateVisibleItems()
-          }
-          // If autoScreenOff is on and the user just unlocked the phone,
-          // re-apply screen-off so the phone doesn't stay lit.
-          if wantsAutoOff, !actuallyOff {
-            Task {
-              if let writer = await self.session.control {
-                try? await writer.send(.setScreenPowerMode(0))
-              }
-            }
-          }
+    screenStatePoller=Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, let serial=self.deviceSerial else {return}
+        let start=Date()
+        if let asleep=await self.queryDeviceAsleep(serial:serial),start>self.lastWakeRequest {
+          self.isDeviceAsleep=asleep
         }
       }
     }
@@ -746,7 +860,7 @@ final class MirrorWindowController: NSWindowController {
   /// still counts as awake. `nil` when the state couldn't be read.
   private func queryDeviceAsleep(serial: String) async -> Bool? {
     do {
-      let out = try await adb.shell("dumpsys power", serial: serial)
+      let out = try await adb.shell("dumpsys power | grep mWakefulness=", serial: serial)
       // mWakefulness: Awake | Asleep | Doze | DozeSuspend
       if let range = out.range(of: "mWakefulness=") {
         let value = out[range.upperBound...].prefix { $0.isLetter }
@@ -761,40 +875,20 @@ final class MirrorWindowController: NSWindowController {
   /// lock screen or an app mid-wake.
   private func wakeIfAsleep() -> Bool {
     guard isDeviceAsleep else { return false }
-    isDeviceAsleep = false
-    lastWakeRequest = Date()
-    Task {
-      guard let writer = await session.control else {
-        log.error("wake skipped: no control channel")
-        return
-      }
-      log.notice("waking phone from mirror input")
-      // KEYCODE_WAKEUP rather than POWER: it can't put an already-awake phone to sleep.
-      // If the mirror had the panel off, scrcpy-server turns it back off after the wake.
-      try? await writer.send(.keycode(224, action: .down))
-      try? await writer.send(.keycode(224, action: .up))
-    }
+    requestPanel(on:true)
     return true
   }
 
   @objc private func openFiles() {
     guard let serial = deviceSerial else { return }
-    let device = Device(id: serial, model: session.deviceName, state: .online)
-    SessionCoordinator.shared.openFiles(for: device)
+    let device = Device(id: serial, model: session.deviceName, transport: (serial.contains("._adb") || serial.contains(":")) ? .wifi : .usb, state: .online)
+    SessionCoordinator.shared.openFiles(for: SessionCoordinator.shared.connected.first(where:{$0.id==serial}) ?? device).openBrowser()
   }
 
   @objc private func openDesktop() {
     guard let serial = deviceSerial else { return }
     let device = Device(id: serial, model: session.deviceName, androidSDK: 34, state: .online)
     Task { await SessionCoordinator.shared.openDesktop(for: device) }
-  }
-
-  private func sendKey(action: KeyEventAction, code: Int32) {
-    Task {
-      if let writer = await session.control {
-        try? await writer.send(.keycode(code, action: action))
-      }
-    }
   }
 
   // MARK: more menu — every action that didn't make it onto the HUD bar
@@ -808,7 +902,6 @@ final class MirrorWindowController: NSWindowController {
     }
     let popover = NSPopover()
     popover.behavior = .transient
-    popover.delegate = self
 
     let dismiss: () -> Void = { [weak popover] in popover?.performClose(nil) }
     let panel = MoreActionsPanel(
@@ -818,89 +911,45 @@ final class MirrorWindowController: NSWindowController {
         isScreenOff: isScreenOff,
         isPinned: isPinned,
         audioOutput: audioOutput,
-        isStayOn: isStayOn,
-        currentFps: (UserDefaults.standard.object(forKey: "mirror.maxFps") as? Int) ?? 60
+        currentFps: (UserDefaults.standard.object(forKey: "mirror.maxFps") as? Int) ?? 30
       ),
       onBack:       { [weak self] in dismiss(); self?.sendBack() },
       onHome:       { [weak self] in dismiss(); self?.sendHome() },
       onRecents:    { [weak self] in dismiss(); self?.sendRecents() },
+      onControlCenter: { [weak self] in dismiss(); self?.openControlCenter() },
       onNotifications: { [weak self] in dismiss(); self?.expandNotifications() },
       onVolUp:      { [weak self] in self?.volumeUp() },
       onVolDown:    { [weak self] in self?.volumeDown() },
       onFiles:      { [weak self] in dismiss(); self?.openFiles() },
+      onAlbum: { [weak self] in
+        dismiss()
+        guard let serial=self?.deviceSerial,let device=SessionCoordinator.shared.connected.first(where:{$0.id==serial}) else {return}
+        SessionCoordinator.shared.openFiles(for:device).openAlbum()
+      },
       onDesktop:    { [weak self] in dismiss(); self?.openDesktop() },
       onScreenshot: { [weak self] in dismiss(); self?.takeScreenshot() },
       onRecord:     { [weak self] in dismiss(); self?.toggleRecord() },
       onRotate:     { [weak self] in dismiss(); self?.rotateDevice() },
       onClipboard:  { [weak self] in dismiss(); self?.toggleClipboardSync() },
-      onScreenOff:  { [weak self] in dismiss(); self?.toggleScreenOff() },
-      onWake:       { [weak self] in dismiss(); self?.wakeDevice() },
+      onScreenOff:  { [weak self] in dismiss(); self?.requestPanel(on:false) },
+      onWake:       { [weak self] in dismiss(); self?.requestPanel(on:true) },
       onPin:        { [weak self] in dismiss(); self?.togglePin() },
       onCycleAudio: { [weak self] in dismiss(); self?.cycleAudioOutput() },
-      onStayOn:     { [weak self] in dismiss(); self?.toggleStayOn() },
       onFpsChange:  { [weak self] fps in dismiss(); self?.changeFps(fps) },
-      onSettings:   { dismiss() }
+      onStop: { [weak self] in dismiss(); self?.window?.performClose(nil) },
+      onSettings:   { dismiss() },
+      onFindApp: { [weak self] in
+        dismiss()
+        DispatchQueue.main.async {self?.performPhoneAction(.findApp)}
+      },
+      onShortcuts: { dismiss();ShortcutRouter.shared.openShortcutSettings() }
     )
     let hosting = NSHostingController(rootView: panel)
     popover.contentViewController = hosting
     popover.contentSize = hosting.view.fittingSize
     morePopover = popover
 
-    // Keep chrome alive while popover is up (popoverDidClose re-arms hide).
-    setChrome(revealed: true)
-    chromeHideTimer?.invalidate()
-    chromeHideTimer = nil
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-  }
-
-  // MARK: chrome reveal — iPhone-Mirroring style
-
-  private func handleMouseMoved(_ event: NSEvent) {
-    guard let window = self.window else { return }
-    let loc = event.locationInWindow
-    let h = window.frame.height
-    // Top ~80pt reveals chrome immediately; anywhere else inside the window
-    // just keeps the existing hide timer running.
-    if loc.y > h - 80 {
-      setChrome(revealed: true)
-    }
-    scheduleHideChrome()
-  }
-
-  private func setChrome(revealed: Bool, animated: Bool = true) {
-    chromeHideTimer?.invalidate()
-    chromeHideTimer = nil
-    if chromeRevealed == revealed { return }
-    chromeRevealed = revealed
-    guard let window else { return }
-    let alpha: CGFloat = revealed ? 1.0 : 0.0
-    let buttons: [NSButton?] = [
-      window.standardWindowButton(.closeButton),
-      window.standardWindowButton(.miniaturizeButton),
-      window.standardWindowButton(.zoomButton),
-    ]
-    if animated {
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.18
-        buttons.forEach { $0?.animator().alphaValue = alpha }
-        overlayBar?.animator().alphaValue = alpha
-      }
-    } else {
-      buttons.forEach { $0?.alphaValue = alpha }
-      overlayBar?.alphaValue = alpha
-    }
-  }
-
-  private func scheduleHideChrome() {
-    // Don't fight the More popover — let popoverDidClose restart the timer.
-    if let popover = morePopover, popover.isShown { return }
-    chromeHideTimer?.invalidate()
-    // Stays visible 2s after the last cursor activity. Any mouseMoved /
-    // mouseDown / scroll resets this timer (see mouseMonitor in init), so as
-    // long as the user is interacting, chrome stays put.
-    chromeHideTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
-      Task { @MainActor in self?.setChrome(revealed: false) }
-    }
   }
 
   // MARK: window adapt
@@ -919,7 +968,10 @@ final class MirrorWindowController: NSWindowController {
 
     if !hasSetInitialFrame {
       hasSetInitialFrame = true
-      if let saved = savedWindowFrame() {
+      let key = "mirror.largeDefault." + (phoneID ?? deviceSerial ?? "")
+      let migrated = UserDefaults.standard.bool(forKey:key)
+      UserDefaults.standard.set(true,forKey:key)
+      if let saved = savedWindowFrame(), migrated || saved.height >= (window.screen?.visibleFrame.height ?? 900)*0.83 {
         // The saved frame can come from another panel or rotation (a Fold's near-square
         // inner screen vs its tall cover screen), so only its place and size carry over.
         window.setFrame(frame(keepingAreaOf: saved, aspect: aspect, in: window), display: true)
@@ -957,7 +1009,7 @@ final class MirrorWindowController: NSWindowController {
 
   private func setInitialFrame(deviceSize: CGSize, window: NSWindow) {
     let screenVisible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-    let target = min(screenVisible.width, screenVisible.height) * 0.6
+    let target = (deviceSize.height >= deviceSize.width ? screenVisible.height : min(screenVisible.width,screenVisible.height*1.6)) * 0.86
     let inset = Self.bezelInset
     let chrome = Self.chromeStrip
     let scale: CGFloat = (deviceSize.height >= deviceSize.width)
@@ -977,13 +1029,13 @@ final class MirrorWindowController: NSWindowController {
   }
 
   private func saveWindowFrame() {
-    guard let s = deviceSerial, let f = window?.frame else { return }
+    guard hasSetInitialFrame, let s = phoneID ?? deviceSerial, let f = window?.frame else { return }
     UserDefaults.standard.set(["x": f.origin.x, "y": f.origin.y, "width": f.size.width, "height": f.size.height], forKey: "mirror.windowFrame.\(s)")
   }
 
   /// The frame saved when this phone's mirror window last closed, if it's still on a screen.
   private func savedWindowFrame() -> NSRect? {
-    guard let s = deviceSerial,
+    guard let s = phoneID ?? deviceSerial,
           let d = UserDefaults.standard.dictionary(forKey: "mirror.windowFrame.\(s)") as? [String: CGFloat],
           let x = d["x"], let y = d["y"], let w = d["width"], let h = d["height"] else { return nil }
     let f = NSRect(x: x, y: y, width: w, height: h)
@@ -1022,14 +1074,6 @@ final class MirrorWindowController: NSWindowController {
   }
 }
 
-// MARK: NSPopoverDelegate — re-arm chrome hide once More popover closes
-
-extension MirrorWindowController: NSPopoverDelegate {
-  func popoverDidClose(_ notification: Notification) {
-    scheduleHideChrome()
-  }
-}
-
 // MARK: MoreActionsPanel — SwiftUI grid shown by the ⋯ button
 
 struct MoreActionsPanel: View {
@@ -1039,7 +1083,6 @@ struct MoreActionsPanel: View {
     var isScreenOff: Bool
     var isPinned: Bool
     var audioOutput: String  // "mac" | "phone" | "none"
-    var isStayOn: Bool
     var currentFps: Int
   }
 
@@ -1047,10 +1090,12 @@ struct MoreActionsPanel: View {
   let onBack: () -> Void
   let onHome: () -> Void
   let onRecents: () -> Void
+  let onControlCenter: () -> Void
   let onNotifications: () -> Void
   let onVolUp: () -> Void
   let onVolDown: () -> Void
   let onFiles: () -> Void
+  let onAlbum: () -> Void
   let onDesktop: () -> Void
   let onScreenshot: () -> Void
   let onRecord: () -> Void
@@ -1060,10 +1105,13 @@ struct MoreActionsPanel: View {
   let onWake: () -> Void
   let onPin: () -> Void
   let onCycleAudio: () -> Void
-  let onStayOn: () -> Void
   let onFpsChange: (Int) -> Void
   /// Closes the panel; the Settings window itself opens through SwiftUI's action.
+  let onStop: () -> Void
   let onSettings: () -> Void
+  let onFindApp: () -> Void
+  let onShortcuts: () -> Void
+  @ObservedObject var keys=ShortcutMap.shared
 
   @Environment(\.openSettings) private var openSettings
 
@@ -1086,55 +1134,60 @@ struct MoreActionsPanel: View {
   }
 
   var body: some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-      Tile(symbol: "chevron.backward", label: String(localized: "Back"),    action: onBack)
-      Tile(symbol: "circle",           label: String(localized: "Home"),    action: onHome)
-      Tile(symbol: "square.stack",     label: String(localized: "Recents"), action: onRecents)
-      Tile(symbol: "folder",           label: String(localized: "Files"),   action: onFiles)
+    VStack(spacing:12) {
+      HStack {
+        Button(action:onFindApp) {Label(keys.label(.findApp),systemImage:"magnifyingglass")}
+        Spacer()
+        Button(action:onShortcuts) {Label(keys.label(.shortcuts,"快捷键"),systemImage:"keyboard")}
+      }.buttonStyle(.plain).font(.callout)
+      Divider()
+      LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:9) {
+        Tile(symbol:"chevron.backward",label:"返回",action:onBack)
+        Tile(symbol:"house",label:"回桌面",action:onHome).help(keys.label(.home,"三指大幅上滑松手回桌面"))
+        Tile(symbol:"square.stack",label:"最近任务",action:onRecents).help(keys.label(.recents,"三指上滑停稳查看最近任务，三指下滑退出"))
+        Tile(symbol:"switch.2",label:"控制中心",action:onControlCenter)
 
-      Tile(symbol: "display",          label: String(localized: "Desktop"), action: onDesktop)
-      Tile(symbol: "camera",           label: String(localized: "Capture"), action: onScreenshot)
-      Tile(symbol: state.isRecording ? "stop.circle.fill" : "record.circle",
-           label: state.isRecording ? String(localized: "Stop") : String(localized: "Record"),
-           tint: state.isRecording ? .red : nil,
-           action: onRecord)
-      Tile(symbol: "rotate.right",     label: String(localized: "Rotate"),  action: onRotate)
+        Tile(symbol:"photo.stack",label:"相册",tint:.accentColor,action:onAlbum)
+        Tile(symbol:"folder",label:"文件",tint:.accentColor,action:onFiles)
+        Tile(symbol:"camera",label:"截图",action:onScreenshot)
+        Tile(symbol:state.isRecording ? "stop.circle.fill":"record.circle",
+             label:state.isRecording ? "停止录制":"录屏",tint:state.isRecording ? .red:nil,action:onRecord)
 
-      Tile(symbol: state.isClipboardSyncing ? "doc.on.clipboard.fill" : "doc.on.clipboard",
-           label: String(localized: "Clipboard"),
-           tint: state.isClipboardSyncing ? .accentColor : nil,
-           action: onClipboard)
-      Tile(symbol: state.isScreenOff ? "moon.fill" : "moon",
-           label: state.isScreenOff ? String(localized: "Wake") : String(localized: "Sleep"),
-           tint: state.isScreenOff ? .yellow : nil,
-           action: onScreenOff)
-      Tile(symbol: audioSymbol, label: audioLabel, action: onCycleAudio)
-      Tile(symbol: state.isPinned ? "pin.fill" : "pin",
-           label: String(localized: "Pin"),
-           tint: state.isPinned ? .accentColor : nil,
-           action: onPin)
+        Tile(symbol:"sun.max.fill",label:"亮屏",tint:state.isScreenOff ? nil:.orange,action:onWake)
+        Tile(symbol:"moon.fill",label:"息屏",tint:state.isScreenOff ? .indigo:nil,action:onScreenOff)
+        Tile(symbol:"rotate.right",label:"旋转",action:onRotate)
+        Tile(symbol:state.isPinned ? "pin.fill":"pin",label:state.isPinned ? "取消置顶":"窗口置顶",tint:state.isPinned ? .accentColor:nil,action:onPin)
 
-      Tile(symbol: state.isStayOn ? "sun.max.fill" : "sun.max",
-           label: state.isStayOn ? String(localized: "Stay On") : String(localized: "Auto Off"),
-           tint: state.isStayOn ? .orange : nil,
-           action: onStayOn)
-      ForEach([30, 60, 90, 120], id: \.self) { fps in
-        Tile(symbol: "",
-             label: "FPS",
-             tint: state.currentFps == fps ? .accentColor : nil,
-             action: { onFpsChange(fps) },
-             text: "\(fps)")
+        Tile(symbol:"display",label:"桌面模式",action:onDesktop)
+        Tile(symbol:state.isClipboardSyncing ? "doc.on.clipboard.fill":"doc.on.clipboard",
+             label:"剪贴板",tint:state.isClipboardSyncing ? .accentColor:nil,action:onClipboard)
+        Tile(symbol:"bell.badge",label:"通知",action:onNotifications)
+        Tile(symbol:"gearshape",label:"设置") {
+          onSettings()
+          NSApp.activate()
+          openSettings()
+        }
       }
-
-      Tile(symbol: "bell.badge",       label: String(localized: "Alerts"),  action: onNotifications)
-      Tile(symbol: "speaker.plus",     label: String(localized: "Vol +"),   action: onVolUp)
-      Tile(symbol: "speaker.minus",    label: String(localized: "Vol −"),   action: onVolDown)
-      Tile(symbol: "power", label: String(localized: "Power"), action: onWake)
-      Tile(symbol: "gearshape", label: String(localized: "Settings")) {
-        onSettings()
-        NSApp.activate()
-        openSettings()
+      Divider()
+      HStack(spacing:8) {
+        Button(action:onCycleAudio) {Label(audioLabel,systemImage:audioSymbol)}
+          .buttonStyle(.plain).help("切换音频输出，会短暂重连")
+        Spacer()
+        Button(action:onVolDown) {Image(systemName:"speaker.minus").frame(width:24,height:16)}.accessibilityLabel("降低音量")
+        Button(action:onVolUp) {Image(systemName:"speaker.plus").frame(width:24,height:16)}.accessibilityLabel("提高音量")
       }
+      HStack {
+        Text("帧率上限")
+        Picker("帧率上限",selection:Binding(get:{state.currentFps},set:{if $0 != state.currentFps {onFpsChange($0)}})) {
+          ForEach([30,60,90,120],id:\.self) {fps in Text("\(fps)").tag(fps)}
+        }.labelsHidden().pickerStyle(.segmented).help("选择每秒最大帧数，会短暂重连")
+      }
+      Button(action:onStop) {
+        Label("停止投屏",systemImage:"stop.fill").fontWeight(.medium)
+          .frame(maxWidth:.infinity,minHeight:28)
+          .background(Color.red.opacity(0.10),in:RoundedRectangle(cornerRadius:8))
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(.red)
     }
     .padding(12)
     .frame(width: 340)
@@ -1146,32 +1199,23 @@ private struct Tile: View {
   let label: String
   var tint: Color? = nil
   let action: () -> Void
-  /// When non-nil, render `text` instead of an SF Symbol image (e.g. FPS numbers).
-  var text: String? = nil
 
   @State private var hovering = false
 
   var body: some View {
     Button(action: action) {
       VStack(spacing: 4) {
-        Group {
-          if let text {
-            Text(text)
-              .font(.system(size: 16, weight: .semibold, design: .rounded))
-          } else {
-            Image(systemName: symbol)
-              .font(.system(size: 18, weight: .medium))
-          }
-        }
+        Image(systemName:symbol)
+          .font(.system(size:17,weight:.medium))
         .foregroundStyle(tint ?? .primary)
-        .frame(width: 44, height: 44)
+        .frame(width: 44, height: 38)
         .background(
           RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(hovering ? Color.primary.opacity(0.18) : Color.primary.opacity(0.08))
         )
         Text(label)
-          .font(.system(size: 10))
-          .foregroundStyle(.secondary)
+          .font(.system(size: 11))
+          .foregroundStyle(.primary)
       }
       .frame(maxWidth: .infinity)
       .contentShape(Rectangle())
@@ -1181,102 +1225,118 @@ private struct Tile: View {
   }
 }
 
-// MARK: MirrorOverlayBar — single ⋯ button that reveals the More popover on hover
+// Fixed controls above the video; none depend on hover or mouse timing.
+final class MirrorOverlayBar:NSView {
+  var serial:String?
+  private let onMore:(NSView)->Void
+  private let route=NSButton()
+  private let album=NSButton()
+  private let stats=NSButton()
+  private let stop=NSButton()
+  private(set) var moreButton:NSButton?
+  private var device:Device? { SessionCoordinator.shared.connected.first{$0.id==serial} }
 
-/// A tiny dark pill with a "⋯" glyph that floats on the chrome strip above
-/// the phone bezel.  Hovering reveals the More-actions popover (which now
-/// also contains Files and Desktop).  Click also toggles the popover.
-final class MirrorOverlayBar: NSView {
-  /// Called when the user triggers the ⋯ button (hover or click).
-  private let onMore: (NSView) -> Void
-
-  /// Expose the button so the controller can anchor the popover for the ⌘. shortcut.
-  private(set) var moreButton: NSButton?
-
-  private var hoverTimer: Timer?
-  private var hoverTracking: NSTrackingArea?
-
-  // MARK: init
-
-  init(onMore: @escaping (NSView) -> Void) {
-    self.onMore = onMore
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.cornerCurve = .continuous
-
-    // --- dark pill background ---
-    let barBg = NSView()
-    barBg.wantsLayer = true
-    barBg.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.85).cgColor
-    barBg.layer?.cornerRadius = 14
-    barBg.layer?.cornerCurve = .continuous
-    addSubview(barBg)
-    barBg.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      barBg.leadingAnchor.constraint(equalTo: leadingAnchor),
-      barBg.trailingAnchor.constraint(equalTo: trailingAnchor),
-      barBg.topAnchor.constraint(equalTo: topAnchor),
-      barBg.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-
-    // --- ⋯ button ---
-    let symCfg = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-    let img = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: String(localized: "More"))?
-      .withSymbolConfiguration(symCfg) ?? NSImage()
-    let btn = NSButton(image: img, target: self, action: #selector(buttonTapped))
-    btn.isBordered = false
-    btn.bezelStyle = .smallSquare
-    btn.contentTintColor = .white
-    btn.toolTip = String(localized: "More")
-    btn.imageScaling = .scaleProportionallyDown
-    btn.setContentHuggingPriority(.required, for: .horizontal)
-    self.moreButton = btn
-    addSubview(btn)
-    btn.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      btn.centerXAnchor.constraint(equalTo: centerXAnchor),
-      btn.centerYAnchor.constraint(equalTo: centerYAnchor),
-    ])
-
-    // Fixed pill size.
-    widthAnchor.constraint(equalToConstant: 44).isActive = true
-    heightAnchor.constraint(equalToConstant: 28).isActive = true
-  }
-
-  required init?(coder: NSCoder) { fatalError() }
-
-  // MARK: hover tracking
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let t = hoverTracking { removeTrackingArea(t) }
-    let t = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-      owner: self,
-      userInfo: nil
-    )
-    addTrackingArea(t)
-    hoverTracking = t
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    hoverTimer?.invalidate()
-    hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
-      guard let self, let btn = self.moreButton else { return }
-      Task { @MainActor in self.onMore(btn) }
+  init(onMore:@escaping (NSView)->Void) {
+    self.onMore=onMore
+    super.init(frame:.zero)
+    wantsLayer=true
+    layer?.backgroundColor=NSColor(white:0.09,alpha:0.95).cgColor
+    layer?.cornerRadius=14
+    let more=NSButton()
+    moreButton=more
+    let stack=NSStackView(views:[route,album,stats,more,stop])
+    stack.spacing=2
+    stack.orientation = .horizontal
+    stack.alignment = .centerY
+    stack.translatesAutoresizingMaskIntoConstraints=false
+    addSubview(stack)
+    for button in [route,album,stats,more,stop] {
+      button.target=self
+      button.isBordered=false
+      button.bezelStyle = .smallSquare
+      button.contentTintColor = .white
+      button.font = .systemFont(ofSize:12,weight:.medium)
+      button.heightAnchor.constraint(equalToConstant:26).isActive=true
+      button.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
     }
+    album.image=NSImage(systemSymbolName:"photo",accessibilityDescription:nil)
+    album.imagePosition = .imageLeading
+    album.attributedTitle=NSAttributedString(string:" 相册",attributes:[.foregroundColor:NSColor.white,.font:NSFont.systemFont(ofSize:11,weight:.medium)])
+    album.setAccessibilityLabel("打开手机相册")
+    album.action = #selector(openAlbum)
+    stats.image=NSImage(systemSymbolName:"chart.bar.fill",accessibilityDescription:nil)
+    stats.title=""
+    stats.setAccessibilityLabel("切换实时参数")
+    stats.action = #selector(toggleStats)
+    more.image=NSImage(systemSymbolName:"ellipsis",accessibilityDescription:"更多")
+    more.title=""
+    more.setAccessibilityLabel("更多")
+    updateKeyHints()
+    NotificationCenter.default.addObserver(self,selector:#selector(updateKeyHints),name:ShortcutMap.changed,object:nil)
+    more.action = #selector(showActions)
+    route.action = #selector(chooseRoute)
+    route.toolTip="点击切换 USB 或 Wi-Fi"
+    stop.attributedTitle=NSAttributedString(string:"◼ 停止投屏",attributes:[.foregroundColor:NSColor.systemRed,.font:NSFont.systemFont(ofSize:12,weight:.semibold)])
+    stop.setAccessibilityLabel("停止投屏")
+    stop.toolTip="停止投屏，保留设备连接  ⌘W"
+    stop.action = #selector(stopMirror)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo:leadingAnchor,constant:6),
+      stack.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-6),
+      stack.centerYAnchor.constraint(equalTo:centerYAnchor),
+      route.widthAnchor.constraint(equalToConstant:61),
+      album.widthAnchor.constraint(equalToConstant:49),
+      stats.widthAnchor.constraint(equalToConstant:25),
+      more.widthAnchor.constraint(equalToConstant:26),
+      stop.widthAnchor.constraint(equalToConstant:67),
+      heightAnchor.constraint(equalToConstant:28)
+    ])
   }
-
-  override func mouseExited(with event: NSEvent) {
-    hoverTimer?.invalidate()
-    hoverTimer = nil
+  required init?(coder:NSCoder){fatalError()}
+  @objc private func updateKeyHints() {
+    let map=ShortcutMap.shared
+    album.toolTip=map.label(.album,"打开手机相册")
+    stats.toolTip=map.label(.stats,"显示或隐藏实时参数")
+    moreButton?.toolTip=map.label(.more)
   }
-
-  @objc private func buttonTapped() {
-    guard let btn = moreButton else { return }
-    onMore(btn)
+  func setSerial(_ id:String?) {
+    serial=id
+    let isUSB=device?.transport == .usb
+    let text=isUSB ? "USB" : "Wi-Fi"
+    route.image=NSImage(systemSymbolName:isUSB ? "cable.connector":"wifi",accessibilityDescription:nil)
+    route.imagePosition = .imageLeading
+    route.attributedTitle=NSAttributedString(string:" \(text) ▾",attributes:[.foregroundColor:NSColor.white,.font:NSFont.systemFont(ofSize:11,weight:.medium)])
+    route.setAccessibilityLabel("当前连接 "+text)
   }
+  @objc private func openAlbum() {
+    if let device {SessionCoordinator.shared.openFiles(for:device).openAlbum()}
+  }
+  @objc private func toggleStats() {
+    if let device {PinnedStats.shared.toggle(device)}
+  }
+  @objc private func chooseRoute() {
+    guard let d=device else {return}
+    let menu=NSMenu()
+    let choices=SessionCoordinator.shared.connected.filter{$0.phoneID==d.phoneID}
+    for choice in choices {
+      let current=choice.id==serial
+      let item=NSMenuItem(title:current ? choice.linkName+" · 当前连接":"切换到 "+choice.linkName,action:current ? nil:#selector(selectRoute(_:)),keyEquivalent:"")
+      item.state=current ? .on:.off
+      item.target=self
+      item.representedObject=choice.id
+      menu.addItem(item)
+    }
+    if choices.count==1 {
+      menu.addItem(withTitle:d.transport == .usb ? "开启无线调试以使用 Wi-Fi":"插入数据线并允许 USB 调试",action:nil,keyEquivalent:"")
+    }
+    menu.popUp(positioning:nil,at:NSPoint(x:0,y:route.bounds.height),in:route)
+  }
+  @objc private func selectRoute(_ sender:NSMenuItem) {
+    guard let id=sender.representedObject as? String,let d=SessionCoordinator.shared.connected.first(where:{$0.id==id}) else {return}
+    Task {await SessionCoordinator.shared.startMirror(for:d)}
+  }
+  @objc private func stopMirror(){window?.performClose(nil)}
+  @objc private func showActions(){if let moreButton {onMore(moreButton)}}
 }
 
 // MARK: PhoneBezelView — black rounded shell hosting the Metal mirror view
@@ -1337,5 +1397,65 @@ final class PhoneBezelView: NSView {
 
   deinit {
     if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+  }
+}
+
+/// Feedback follows the pending release action without intercepting input
+/// or covering the centre of the app. No delayed toast or dwell timer.
+@MainActor
+private final class SwipeFeedback: NSView {
+  private let highlight = CALayer()
+  private var previous = RecentSwipe.Hint.none
+  private let recent = NSTextField(labelWithString:"最近任务")
+  private let home = NSTextField(labelWithString:"回桌面")
+
+  init() {
+    super.init(frame:NSRect(x:0,y:0,width:186,height:36))
+    wantsLayer = true
+    layer?.cornerRadius = 18
+    layer?.backgroundColor = NSColor(white:0.08,alpha:0.93).cgColor
+    layer?.borderWidth = 0.5
+    layer?.borderColor = NSColor(white:1,alpha:0.25).cgColor
+    highlight.backgroundColor = NSColor.white.cgColor
+    highlight.cornerRadius = 14
+    highlight.frame = CGRect(x:4,y:4,width:89,height:28)
+    layer?.addSublayer(highlight)
+    for (index,field) in [recent,home].enumerated() {
+      field.font = .systemFont(ofSize:12,weight:.semibold)
+      field.alignment = .center
+      field.frame = NSRect(x:4+index*89,y:10,width:89,height:16)
+      addSubview(field)
+    }
+    isHidden = true
+    setAccessibilityElement(false)
+  }
+  required init?(coder:NSCoder) {fatalError()}
+  override func hitTest(_ point:NSPoint)->NSView? { nil }
+
+  func show(_ hint:RecentSwipe.Hint) {
+    defer { previous=hint }
+    guard hint != .none else {isHidden=true;return}
+    let full = hint == .home
+    let animate = previous != .none && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let oldPosition = highlight.presentation()?.position ?? highlight.position
+    highlight.removeAllAnimations()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    highlight.frame.origin.x = full ? 93 : 4
+    CATransaction.commit()
+    if animate {
+      let move=CABasicAnimation(keyPath:"position")
+      move.fromValue=oldPosition
+      move.toValue=highlight.position
+      move.timingFunction=CAMediaTimingFunction(name:.easeOut)
+      move.duration=0.09
+      highlight.add(move,forKey:"shift")
+    }
+    recent.textColor=full ? .white : .black
+    home.textColor=full ? .black : .white
+    isHidden=false
+    if full && previous != .home && (UserDefaults.standard.object(forKey:"pad.haptic") as? Bool ?? true) {
+      NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
+    }
   }
 }

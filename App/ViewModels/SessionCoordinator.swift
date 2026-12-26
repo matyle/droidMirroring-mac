@@ -16,7 +16,7 @@ private let log = Logger(subsystem: "com.droidmirroring.app", category: "coordin
 ///   1. User picks a device → `startMirror`
 ///   2. We pick the largest active physical display (folded outer / unfolded inner)
 ///      and launch a scrcpy session pinned to its display_id
-///   3. A 1.5s poll watches for fold/unfold; on change we tear the session down and
+///   3. A compact display-ID probe watches for fold/unfold; on change we tear the session down and
 ///      relaunch on the new display_id. The mirror window stays open and just
 ///      re-receives the new size via `onDimensionsChanged` → auto-resize.
 @MainActor
@@ -27,10 +27,22 @@ final class SessionCoordinator: ObservableObject {
   /// `applicationShouldTerminate`. Stops every live mirror / fusion / files
   /// window in parallel so scrcpy-server's `cleanup=true` hook fires before we
   /// die, releasing any virtual displays on the device.
+  func setPhoneScreenPreference(_ turnOff:Bool) {
+    for controller in mirrorWindows.values {controller.requestPanel(on:!turnOff)}
+  }
+
   func shutdownEverything() async {
+    shuttingDown = true
+    for task in cableChecks.values {task.cancel()}
+    cableChecks.removeAll()
+    routeLoss?.cancel()
+    autoStart?.cancel()
+    lostPhoneWatch?.invalidate()
+    for poll in pollTasks.values { poll.cancel() }
+    pollTasks.removeAll()
     await withTaskGroup(of: Void.self) { group in
       for (_, controller) in mirrorWindows {
-        group.addTask { await controller.session.stop() }
+        group.addTask { await controller.endSession() }
       }
       for (_, controller) in fusionWindows {
         group.addTask {
@@ -50,7 +62,14 @@ final class SessionCoordinator: ObservableObject {
   }
 
   private let adb = ADBClient()
-  private var mirrorWindows: [String: MirrorWindowController] = [:]
+  func sample(for serial:String) -> StreamMeter.Sample? {
+    guard let session=mirrorWindows[serial]?.session, session.state == .streaming else {return nil}
+    return session.meter.snapshot()
+  }
+  @Published private(set) var connected: [Device] = []
+  @Published private(set) var busy = Set<String>()
+  private var stopped = Set<String>()
+  @Published private var mirrorWindows: [String: MirrorWindowController] = [:]
   private var filesWindows: [String: FilesWindowController] = [:]
   private var fusionWindows: [String: FusionAppWindowController] = [:]
   private var cameraWindows: [String: CameraWindowController] = [:]
@@ -59,7 +78,12 @@ final class SessionCoordinator: ObservableObject {
   private var activePanel: [String: (id: Int, width: Int, height: Int, rotation: Int)] = [:]
   private var pollTasks: [String: Task<Void, Never>] = [:]
   private var autoMirroredSerials: Set<String> = []
-  private var waitingController: WaitingMirrorWindowController?
+  private var automaticWireless=Set<String>()
+  private var cableChecks=[String:Task<Void,Never>]()
+  private var routeLoss: Task<Void,Never>?
+  private var autoStart: Task<Void,Never>?
+  private var shuttingDown = false
+  @Published private(set) var needsUnlock=false
   /// Phones that cut USB data while locked (Samsung's `block_usb_lock`), noted at session start.
   private var blocksUsbWhenLocked: Set<String> = []
   /// A mirrored phone that vanished from adb while still plugged in.
@@ -70,8 +94,6 @@ final class SessionCoordinator: ObservableObject {
     let serial: String
     /// The waiting window asks to unlock the phone instead of saying nothing is connected.
     let blocksUsbWhenLocked: Bool
-    var nextAdbRestart: Date
-    var restartBackoff: TimeInterval
   }
 
   private var launchFallbacks: [String: LaunchFallback] = [:]
@@ -88,7 +110,7 @@ final class SessionCoordinator: ObservableObject {
     set { UserDefaults.standard.set(Array(newValue), forKey: trustedKey) }
   }
   func trustDevice(_ s: String) { var x = trusted; x.insert(s); trusted = x }
-  var hasActiveSession: Bool { !mirrorWindows.isEmpty || !fusionWindows.isEmpty }
+  var hasActiveSession: Bool { !busy.isEmpty || !mirrorWindows.isEmpty || !fusionWindows.isEmpty || !cameraWindows.isEmpty }
 
   /// Called from the App on every DeviceMonitor publish. Opens Mirror for the
   /// first online device we haven't already auto-mirrored this session,
@@ -96,7 +118,30 @@ final class SessionCoordinator: ObservableObject {
   /// Also tears down Mirror/Files for devices that just disappeared, and
   /// toggles the "no device connected" placeholder window.
   func autoMirrorIfNeeded(devices: [Device]) {
+    guard !shuttingDown else { return }
+    routeLoss?.cancel()
+    autoStart?.cancel()
+    for task in cableChecks.values {task.cancel()}
+    cableChecks.removeAll()
     let online = devices.filter { $0.state == .online }
+    // USB may briefly disappear and re-enumerate on the same serial. The
+    // existing controller already retries its stream; let it keep the window,
+    // gestures, pinned metrics and chosen transport during that interval.
+    if MirrorDiscovery.requiresGrace(online:online, activeSerials:Set(mirrorWindows.keys), stopped:stopped) {
+      routeLoss = Task { [weak self] in
+        do { try await Task.sleep(for:.milliseconds(1600)) } catch { return }
+        guard !Task.isCancelled else { return }
+        self?.applyRoutes(online)
+      }
+    } else {
+      applyRoutes(online)
+    }
+  }
+
+  private func applyRoutes(_ online:[Device]) {
+    guard !shuttingDown else { return }
+    connected = online.sorted { $0.transport == .usb && $1.transport != .usb }
+    stopped.formIntersection(Set(online.map(\.phoneID)))
     let onlineSerials = Set(online.map(\.id))
     if let lost = lostPhone, onlineSerials.contains(lost.serial) {
       lostPhone = nil
@@ -109,106 +154,77 @@ final class SessionCoordinator: ObservableObject {
       log.notice("device \(serial) gone — closing Mirror")
       if USBPresence.isAttached(serial: serial) {
         let blocks = blocksUsbWhenLocked.contains(serial)
-        log.notice("device \(serial) still on USB (block_usb_lock=\(blocks)) — will restart adb to find it again")
-        lostPhone = LostPhone(serial: serial, blocksUsbWhenLocked: blocks,
-                              nextAdbRestart: Date().addingTimeInterval(3), restartBackoff: 5)
+        lostPhone = LostPhone(serial: serial, blocksUsbWhenLocked: blocks)
       }
-      mirrorWindows[serial]?.close()
-      mirrorWindows.removeValue(forKey: serial)
-      pollTasks[serial]?.cancel()
-      pollTasks.removeValue(forKey: serial)
-      activePanel.removeValue(forKey: serial)
+      guard let controller=mirrorWindows[serial] else { continue }
+      let phone=controller.phoneID ?? serial
+      controller.onWindowClose=nil
+      detach(serial)
+      controller.close()
       autoMirroredSerials.remove(serial)
+      // The alternate link may already have been used earlier this session.
+      for route in online where route.phoneID == phone {autoMirroredSerials.remove(route.id)}
+      if busy.insert(phone).inserted {
+        Task { [weak self] in
+          await controller.endSession()
+          self?.busy.remove(phone)
+          self?.scheduleAutomaticMirror()
+        }
+      }
     }
     for serial in Array(filesWindows.keys) where !onlineSerials.contains(serial) {
       filesWindows[serial]?.close()
       filesWindows.removeValue(forKey: serial)
     }
 
-    syncWaitingWindow(hasOnlineDevice: !online.isEmpty)
-
-    let autoEnabled = UserDefaults.standard.object(forKey: "mirror.autoOnConnect") as? Bool ?? true
-    guard autoEnabled else { return }
-    let known = trusted
-    for device in online {
-      if mirrorWindows[device.id] != nil { continue }
-      if autoMirroredSerials.contains(device.id) { continue }
-      if !known.contains(device.id) { continue }
-      autoMirroredSerials.insert(device.id)
-      Task { await startMirror(for: device) }
-      break
-    }
-  }
-
-  /// Shows the placeholder when no device is connected; hides it when a
-  /// real Mirror is about to take over the foreground. Safe to call repeatedly.
-  func syncWaitingWindow(hasOnlineDevice: Bool) {
-    let had = waitingController != nil
-    log.notice("syncWaiting hasOnlineDevice=\(hasOnlineDevice) hadWaiting=\(had) mirrorCount=\(self.mirrorWindows.count)")
+    needsUnlock=lostPhone?.blocksUsbWhenLocked == true
+    if let homeRoute, !onlineSerials.contains(homeRoute) {self.homeRoute=nil}
     watchLostPhone()
-    if hasOnlineDevice || !mirrorWindows.isEmpty {
-      // CRITICAL: if any Mirror is up, the Waiting placeholder is by
-      // definition stale — close it. Without this, a Combine publish that
-      // briefly drops the device list would re-summon Waiting on top of
-      // a live Mirror, giving the "two windows" symptom.
-      if let wc = waitingController {
-        wc.window?.orderOut(nil)
-        wc.close()
-        waitingController = nil
+    for phone in automaticWireless { scheduleCableCheck(phone) }
+    scheduleAutomaticMirror()
+  }
+
+  private func automaticCandidate() -> Device? {
+    let enabled=UserDefaults.standard.object(forKey: "mirror.autoOnConnect") as? Bool ?? false
+    guard !shuttingDown, enabled else { return nil }
+    let activePhones=Set(mirrorWindows.values.compactMap { $0.phoneID })
+    return MirrorDiscovery.candidate(routes:connected, trusted:trusted, active:activePhones,
+      busy:busy, stopped:stopped, attempted:autoMirroredSerials)
+  }
+
+  private func scheduleAutomaticMirror() {
+    guard let choice=automaticCandidate() else {return}
+    autoStart?.cancel()
+    autoStart=Task { [weak self] in
+      // Allow a cable that is still authorizing to win over an earlier mDNS
+      // announcement. Never preempt an established or manually selected link.
+      if choice.transport == .wifi {
+        do { try await Task.sleep(for:.milliseconds(450)) } catch {return}
       }
-    } else {
-      if waitingController == nil {
-        let wc = WaitingMirrorWindowController()
-        waitingController = wc
-        wc.showWindow(nil)
-      } else {
-        waitingController?.window?.makeKeyAndOrderFront(nil)
-      }
-      waitingController?.state.phoneLocked = lostPhone?.blocksUsbWhenLocked == true
+      guard !Task.isCancelled, let self, let device=self.automaticCandidate() else {return}
+      self.autoStart=nil
+      await self.startMirror(for:device,automatic:true)
     }
   }
 
-  /// Once adb drops a USB phone it doesn't look for it again, even after the phone is
-  /// unlocked, until the adb server restarts. While a lost phone stays plugged in, restart
-  /// the server with a growing interval (3 s, then 5 s doubling up to 60 s); stop when the
-  /// phone comes back or is unplugged.
+  // Watch the physical port for the lock hint only. Killing the shared ADB
+  // server on a missing route would disrupt Wi-Fi, file transfers and IDEs.
   private func watchLostPhone() {
     lostPhoneWatch?.invalidate()
     lostPhoneWatch = nil
-    guard lostPhone != nil else { return }
+    guard lostPhone?.blocksUsbWhenLocked == true else { return }
     lostPhoneWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.checkLostPhone() }
     }
   }
 
   private func checkLostPhone() {
-    guard var lost = lostPhone else { return }
+    guard let lost = lostPhone else { return }
     guard USBPresence.isAttached(serial: lost.serial) else {
       lostPhone = nil
-      waitingController?.state.phoneLocked = false
+      needsUnlock=false
       watchLostPhone()
       return
-    }
-    // Restarting the server cuts every adb connection, so never while another phone mirrors.
-    guard Date() >= lost.nextAdbRestart, mirrorWindows.isEmpty, fusionWindows.isEmpty else { return }
-    log.notice("restarting adb to find \(lost.serial) again")
-    lost.nextAdbRestart = Date().addingTimeInterval(lost.restartBackoff)
-    lost.restartBackoff = min(60, lost.restartBackoff * 2)
-    lostPhone = lost
-    killAdbServer()
-  }
-
-  /// DeviceMonitor starts the server again as soon as its device tracking fails.
-  private func killAdbServer() {
-    guard let binary = try? ResourceLocator.scrcpyResources().adbBinary else { return }
-    Task.detached {
-      let process = Process()
-      process.executableURL = binary
-      process.arguments = ["kill-server"]
-      process.standardOutput = FileHandle.nullDevice
-      process.standardError = FileHandle.nullDevice
-      try? process.run()
-      process.waitUntilExit()
     }
   }
 
@@ -222,13 +238,115 @@ final class SessionCoordinator: ObservableObject {
     }
   }
 
-  func startMirror(for device: Device) async {
+  func active(for phone:String) -> Device? {
+    connected.first { $0.phoneID == phone && mirrorWindows[$0.id] != nil }
+  }
+
+  private func scheduleCableCheck(_ phone:String) {
+    guard !shuttingDown, automaticWireless.contains(phone), cableChecks[phone]==nil,
+          let current=active(for:phone),
+          MirrorDiscovery.recoveryCable(active:current,automaticallySelected:true,routes:connected,recording:false) != nil else {return}
+    cableChecks[phone] = Task { [weak self] in
+      do {try await Task.sleep(for:.seconds(3))} catch {return}
+      guard let self, !Task.isCancelled else {return}
+      self.cableChecks[phone]=nil
+      guard !self.shuttingDown, !self.stopped.contains(phone),
+            (UserDefaults.standard.object(forKey:"mirror.restoreUSB") as? Bool ?? true),
+            let live=self.active(for:phone), live.id == current.id,
+            let controller=self.mirrorWindows[live.id] else {return}
+      if controller.recorder.isRecording || controller.isRestarting || self.busy.contains(phone) {
+        self.scheduleCableCheck(phone)
+        return
+      }
+      guard let cable=MirrorDiscovery.recoveryCable(active:live,
+        automaticallySelected:self.automaticWireless.contains(phone),routes:self.connected,
+        recording:controller.recorder.isRecording) else {return}
+      await self.startMirror(for:cable,automatic:true)
+      self.mirrorWindows[cable.id]?.showToast("已切换到 USB")
+    }
+  }
+
+  private func detach(_ serial:String) {
+    if let phone=mirrorWindows[serial]?.phoneID {
+      cableChecks.removeValue(forKey:phone)?.cancel()
+      automaticWireless.remove(phone)
+    }
+    PinnedStats.shared.hide(for:serial)
+    pollTasks.removeValue(forKey:serial)?.cancel()
+    activePanel.removeValue(forKey:serial)
+    mirrorWindows.removeValue(forKey:serial)
+  }
+
+  // End only the mirror. Files, desktop apps and the ADB connection are independent.
+  private func retire(_ device:Device) async {
+    guard let controller=mirrorWindows[device.id] else {return}
+    controller.onWindowClose=nil
+    detach(device.id)
+    controller.close()
+    await controller.endSession()
+  }
+
+  func stopMirror(for device:Device) async {
+    guard busy.insert(device.phoneID).inserted else {return}
+    defer {busy.remove(device.phoneID)}
+    stopped.insert(device.phoneID)
+    await retire(device)
+  }
+
+
+  /// A keyboard focus change never switches transports or interrupts recording.
+  func focusOrStart(_ device:Device) {
+    if let active=active(for:device.phoneID),let controller=mirrorWindows[active.id] {
+      if controller.window?.isMiniaturized==true {controller.window?.deminiaturize(nil)}
+      controller.window?.makeKeyAndOrderFront(nil)
+    } else {
+      Task { [weak self] in
+        guard let self,NSApp.isActive,connected.contains(where:{$0.id==device.id}) else {return}
+        await startMirror(for:device)
+      }
+    }
+  }
+
+  func startMirror(for selected:Device,automatic:Bool=false) async {
+    guard !shuttingDown else { return }
+    let device=connected.first(where:{$0.id==selected.id}) ?? selected
+    let phone=device.phoneID
+    guard busy.insert(phone).inserted else {return}
+    defer {busy.remove(phone)}
+    stopped.remove(phone)
+    if !automatic {
+      automaticWireless.remove(phone)
+      cableChecks.removeValue(forKey:phone)?.cancel()
+    }
+    let old=active(for:phone)
+    if let old, old.id != device.id {
+      guard let list=try? await adb.listDevices(), list.contains(where:{$0.id==device.id && $0.state == .online}) else {
+        mirrorWindows[old.id]?.showToast("连接不可用，已保留原投屏")
+        return
+      }
+      await retire(old)
+    }
+    autoMirroredSerials.insert(device.id)
+    await launchMirror(device)
+    if automatic && device.transport == .wifi, let controller=mirrorWindows[device.id] {
+      automaticWireless.insert(phone)
+      controller.showToast("当前使用 Wi-Fi")
+      scheduleCableCheck(phone)
+    }
+    if let old, old.id != device.id, mirrorWindows[device.id]==nil,
+       !stopped.contains(phone),connected.contains(where:{$0.id==old.id}) {
+      await launchMirror(old)
+    }
+  }
+
+  private func launchMirror(_ device:Device) async {
     trustDevice(device.id)
     if let existing = mirrorWindows[device.id] {
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
     let pick = try? await adb.pickActiveDisplay(serial: device.id)
+    guard !shuttingDown, !stopped.contains(device.phoneID) else {return}
     let displayId = pick?.id ?? 0
     activePanel[device.id] = (
       id: displayId,
@@ -243,7 +361,16 @@ final class SessionCoordinator: ObservableObject {
       NSAlert(error: error).runModal()
       return
     }
+    controller.phoneID = device.phoneID
     controller.deviceSerial = device.id
+    controller.onWindowClose = { [weak self, weak controller] in
+      guard let self, let controller, self.mirrorWindows[device.id] === controller else {return}
+      self.stopped.insert(device.phoneID)
+      self.detach(device.id)
+      if self.busy.insert(device.phoneID).inserted {
+        Task { await controller.endSession(); self.busy.remove(device.phoneID) }
+      }
+    }
     mirrorWindows[device.id] = controller
     controller.showWindow(nil)
 
@@ -253,14 +380,17 @@ final class SessionCoordinator: ObservableObject {
     while true {
       do {
         try await launchSession(for: device, options: options, into: controller)
+        guard mirrorWindows[device.id] === controller else {await controller.session.stop(); return}
+        PinnedStats.shared.showIfPinned(device)
         rememberFallback(from: requested, to: options, for: device.id)
         startActiveDisplayPolling(for: device)
         return
       } catch {
+        guard mirrorWindows[device.id] === controller else { await controller.session.stop(); return }
         attempts.append("\(Self.describe(options)): \(error.localizedDescription)")
         // Tears down the failed server and its reverse forward; the next attempt
         // gets a fresh launcher with its own scid, port and forward.
-        await controller.session.stop()
+        await controller.restorePanelBeforeStop(); await controller.session.stop()
         guard let launchError = error as? ScrcpyLaunchError,
               let next = ScrcpyFallback.nextOptions(after: launchError.failure, current: options)
         else { break }
@@ -313,24 +443,31 @@ final class SessionCoordinator: ObservableObject {
     }
   }
 
-  func openFiles(for device: Device) {
+  @Published var homeRoute:String?
+  var presentHome:(()->Void)?
+  var homeDevice:Device? {connected.first(where:{$0.id==homeRoute}) ?? connected.first}
+  func showHome() {
+    if let device=homeDevice {
+      browser(for:device).viewModel.selectedShortcut="home"
+    }
+    NSApp.activate(ignoringOtherApps:true)
+    presentHome?()
+  }
+
+  func browser(for device:Device)->FilesWindowController {
+    if let existing=filesWindows[device.id] {return existing}
+    let controller=FilesWindowController(device:device)
+    filesWindows[device.id]=controller
+    return controller
+  }
+
+  @discardableResult
+  func openFiles(for device: Device) -> FilesWindowController {
     trustDevice(device.id)
-    if let existing = filesWindows[device.id] {
-      existing.window?.makeKeyAndOrderFront(nil)
-      return
-    }
-    let controller = FilesWindowController(device: device)
-    filesWindows[device.id] = controller
-    controller.showWindow(nil)
-    NotificationCenter.default.addObserver(
-      forName: NSWindow.willCloseNotification,
-      object: controller.window,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor [weak self] in
-        self?.filesWindows.removeValue(forKey: device.id)
-      }
-    }
+    homeRoute=device.id
+    NSApp.activate(ignoringOtherApps:true)
+    presentHome?()
+    return browser(for:device)
   }
 
   // MARK: fusion mode
@@ -472,34 +609,22 @@ final class SessionCoordinator: ObservableObject {
     "\(serial)|\(packageName)"
   }
 
-  func stopMirror(for device: Device) async {
-    pollTasks[device.id]?.cancel(); pollTasks.removeValue(forKey: device.id); activePanel.removeValue(forKey: device.id)
-    for key in fusionWindows.keys.filter({ $0.hasPrefix(device.id + "|") }) { fusionWindows[key]?.close(); fusionWindows[key] = nil }
-    if let t = freeformTokens.removeValue(forKey: device.id), let a = freeformActivators[device.id] { await a.deactivate(t) }
-    guard let controller = mirrorWindows[device.id] else { return }
-    await controller.session.stop(); controller.close(); mirrorWindows.removeValue(forKey: device.id)
-  }
-
   func disconnectWirelessDevice(for device: Device) async {
     guard device.transport == .wifi else { return }
-    if let mc = mirrorWindows[device.id] {
-      pollTasks[device.id]?.cancel(); pollTasks.removeValue(forKey: device.id); activePanel.removeValue(forKey: device.id)
-      autoMirroredSerials.remove(device.id)
-      await mc.session.stop(); mc.close(); mirrorWindows.removeValue(forKey: device.id)
-    }
+    WirelessLink.shared.pause(device)
+    if mirrorWindows[device.id] != nil {await stopMirror(for:device)}
     for key in fusionWindows.keys.filter({ $0.hasPrefix(device.id + "|") }) { fusionWindows[key]?.close(); fusionWindows[key] = nil }
     if let t = freeformTokens.removeValue(forKey: device.id), let a = freeformActivators[device.id] { await a.deactivate(t) }
     filesWindows[device.id]?.close(); filesWindows.removeValue(forKey: device.id); autoMirroredSerials.remove(device.id)
-    let parts = device.id.split(separator: ":").map(String.init)
-    if parts.count == 2, let p = Int(parts[1]) {
-      do { try await ResourceLocator.wirelessClient().disconnect(host: parts[0], port: p); log.notice("disconnected \(device.id)") }
-      catch { log.error("disconnect error: \(error)") }
-    } else {
-      let b = Bundle.main.url(forResource: "adb", withExtension: nil) ?? URL(fileURLWithPath: "/usr/local/bin/adb")
-      let pr = Process(); pr.executableURL = b; pr.arguments = ["disconnect", device.id]
-      let pp = Pipe(); pr.standardOutput = pp; pr.standardError = pp
-      do { try pr.run(); pr.waitUntilExit(); log.notice("disconnected \(device.id)") }
-      catch { log.error("disconnect error: \(error)") }
+    let client=ResourceLocator.wirelessClient()
+    for route in WirelessLink.shared.aliases(for:device)+[device] {
+      do {
+        if let endpoint=WirelessEndpoint.parse(route.id) {
+          try await client.disconnect(host:endpoint.host,port:endpoint.port)
+        } else {
+          try await client.disconnectService(route.id)
+        }
+      } catch {log.error("disconnect error: \(error)")}
     }
   }
 
@@ -509,12 +634,12 @@ final class SessionCoordinator: ObservableObject {
   /// fallback that a previous launch on this device needed.
   private func launchOptions(for serial: String, displayId: Int) -> ScrcpyOptions {
     // Pull video knobs from Settings so the user can dial heat ↔ smoothness.
-    // Defaults match ScrcpyOptions: 4 Mbps / 60 fps / h265 — gentle on the
+    // Defaults match ScrcpyOptions: 4 Mbps / 30 fps / h265 — gentle on the
     // device's hardware encoder, which is the dominant heat source.
     let defaults = UserDefaults.standard
     let codec = (defaults.string(forKey: "mirror.codec") ?? "h265")
     let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? 4
-    let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
+    let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 30
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
     let rawSource = defaults.string(forKey: "mirror.audioSource") ?? "auto"
     let fallback = launchFallbacks[serial]
@@ -534,6 +659,7 @@ final class SessionCoordinator: ObservableObject {
       audioSource: resolvedSource,
       audioDup: wantsDup,
       controlEnabled: true,
+      maxSize: (defaults.object(forKey:"mirror.maxEdge") as? Int) ?? 1600,
       displayId: displayId
     )
   }
@@ -566,9 +692,17 @@ final class SessionCoordinator: ObservableObject {
     if keepAwake, await prepareKeepAwake(serial: device.id) {
       options.screenOffTimeoutMs = Self.keepAwakeScreenOffTimeoutMs
     }
-    await noteUsbLockSetting(serial: device.id)
+    if connected.contains(where:{$0.id == device.id && $0.transport == .usb}) {
+      await noteUsbLockSetting(serial: device.id)
+    }
+    guard !shuttingDown, mirrorWindows[device.id] === controller else {throw CancellationError()}
     try await controller.session.start(launcher: launcher, options: options)
+    guard !shuttingDown, mirrorWindows[device.id] === controller else {
+      await controller.session.stop()
+      throw CancellationError()
+    }
     await controller.bindControl()
+    guard !shuttingDown, mirrorWindows[device.id] === controller else {throw CancellationError()}
     await hideOnScreenKeyboardWhileMirroring(serial: device.id)
   }
 
@@ -681,7 +815,7 @@ final class SessionCoordinator: ObservableObject {
       state: .online
     )
 
-    await controller.session.stop()
+    await controller.restorePanelBeforeStop(); await controller.session.stop()
 
     do {
       try await launchSession(for: device, options: launchOptions(for: serial, displayId: displayId), into: controller)
@@ -690,9 +824,9 @@ final class SessionCoordinator: ObservableObject {
     } catch {
       log.error("restart failed for \(serial): \(error)")
       controller.isRestarting = false
+      guard mirrorWindows[serial] === controller else {return}
+      detach(serial)
       controller.close()
-      mirrorWindows.removeValue(forKey: serial)
-      activePanel.removeValue(forKey: serial)
     }
   }
 
@@ -724,7 +858,7 @@ final class SessionCoordinator: ObservableObject {
       let displayId = activePanel[serial]?.id ?? 0
       let device = Device(id: serial, model: await controller.session.deviceName, state: .online)
       controller.isRestarting = true
-      await controller.session.stop()
+      await controller.restorePanelBeforeStop(); await controller.session.stop()
       do {
         try await launchSession(for: device, options: launchOptions(for: serial, displayId: displayId), into: controller)
         startActiveDisplayPolling(for: device)
@@ -750,9 +884,18 @@ final class SessionCoordinator: ObservableObject {
     pollTasks[device.id] = Task { [weak self] in
       guard let self else { return }
       var tick = 0
+      var interval = 6
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        guard !Task.isCancelled else { return }
+        do {try await Task.sleep(for:.seconds(interval))} catch {return}
+        guard let controller=self.mirrorWindows[device.id], !controller.isRestarting,
+              controller.session.state == .streaming else { continue }
+        // Scrcpy transmits rotation/resize inline. Avoid the expensive full
+        // window dump every second on ordinary single-display handsets.
+        guard let ids=try? await self.adb.shell(MirrorDiscovery.displayIDQuery, serial:device.id),
+              !Task.isCancelled, self.mirrorWindows[device.id] === controller else {continue}
+        let multiple=ids.split(whereSeparator: \.isWhitespace).count > 1
+        interval = multiple ? 2 : 6
+        guard MirrorDiscovery.requiresPanelCheck(ids,current:self.activePanel[device.id]?.id) else {continue}
         tick += 1
         await self.checkActiveDisplay(for: device, tick: tick)
       }
@@ -784,26 +927,27 @@ final class SessionCoordinator: ObservableObject {
       return a.area > b.area
     }
     let current = activePanel[device.id]
-    guard let pick = ranked.first else { return }
+    guard !Task.isCancelled, mirrorWindows[device.id] === controller, let pick = ranked.first else { return }
 
-    // Trigger a relaunch when ANY of (id, width, height, rotation) changes:
-    // - id/dims: fold/unfold on foldables, external display attach
-    // - rotation: portrait↔landscape within the same physical panel
-    let changed = force
-      || current == nil
-      || current?.id != pick.id
-      || current?.width != pick.width
-      || current?.height != pick.height
-      || current?.rotation != pick.rotation
-    guard changed else { return }
+    guard !controller.isRestarting, !reconnectingSerials.contains(device.id),
+          force || current?.id != pick.id else {return}
+    controller.isRestarting = true
     log.notice("PANEL CHANGED -> id=\(pick.id) \(pick.width)x\(pick.height) rot=\(pick.rotation)")
     activePanel[device.id] = (id: pick.id, width: pick.width, height: pick.height, rotation: pick.rotation)
-    await controller.session.stop()
+    await controller.restorePanelBeforeStop(); await controller.session.stop()
     do {
       try await launchSession(for: device, options: launchOptions(for: device.id, displayId: pick.id), into: controller)
       log.notice("relaunch OK id=\(pick.id) \(pick.width)x\(pick.height)")
     } catch {
+      controller.isRestarting = false
+      guard mirrorWindows[device.id] === controller, !Task.isCancelled else {return}
       log.error("relaunch failed: \(error)")
+      // A retry cancels its old poller. Run it in its own task so backoff
+      // sleeps are not cancelled by the poller shutting down.
+      Task { [weak self, weak controller] in
+        guard let self, let controller, self.mirrorWindows[device.id] === controller else {return}
+        await self.reconnectMirror(for:device.id,reason:"display switch failed")
+      }
     }
   }
 

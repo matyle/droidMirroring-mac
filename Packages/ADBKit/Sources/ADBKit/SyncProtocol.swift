@@ -47,6 +47,89 @@ public struct SyncEntry: Sendable, Equatable {
 /// `total` is nil when we don't know up-front (rare — STAT before recv gives it).
 public typealias SyncProgress = @Sendable (_ bytes: UInt64, _ total: UInt64?) -> Void
 
+/// Share a short interactive budget between input and bulk sync on the same
+/// ADB transport. Never delay control messages, sync metadata or small files.
+// All mutable state is protected by the instance lock across callback threads.
+public final class SyncTraffic: @unchecked Sendable {
+  public static let shared = SyncTraffic()
+  private let lock = NSLock()
+  private var activeUntil = [String:Double]()
+  private init() {}
+
+  public func noteInput(serial:String) {
+    let now=ProcessInfo.processInfo.systemUptime
+    lock.withLock {
+      if activeUntil.count > 16 {activeUntil=activeUntil.filter { $0.value>now }}
+      activeUntil[serial]=now+0.55
+    }
+  }
+  func active(_ serial:String, at now:Double) -> Bool {
+    lock.withLock { (activeUntil[serial] ?? 0)>now }
+  }
+}
+
+private struct SyncPacer {
+  let serial:String?
+  let download:Bool
+  var mark:UInt64=0
+  var last=ProcessInfo.processInfo.systemUptime
+  mutating func pace(_ count:UInt64) async throws {
+    guard let serial, count-mark>=128*1024 else {return}
+    let now=ProcessInfo.processInfo.systemUptime
+    if SyncTraffic.shared.active(serial,at:now) {
+      let wireless=serial.contains(":") || serial.contains("._adb")
+      // ADB downloads can burst at the device end before the host can
+      // apply backpressure. Leave more headroom in that direction.
+      let budget:Double = wireless ? 4 : (download ? 8 : 20)
+      let target=Double(count-mark)/budget/1048576
+      let wait=min(0.04,target-(now-last))
+      if wait>0 {try await Task.sleep(for:.seconds(wait))}
+    }
+    mark=count
+    last=ProcessInfo.processInfo.systemUptime
+  }
+}
+
+/// ADB LIST replies are a stream of records, often hundreds per packet.
+/// Consume all complete entries before scheduling the next network read.
+struct SyncDirectoryReader {
+  private var pending=Data()
+  private(set) var entries=[SyncEntry]()
+  mutating func feed(_ bytes:Data) throws -> Bool {
+    guard !bytes.isEmpty else {throw DroidMirroringError.fileTransfer("incomplete directory listing")}
+    pending.append(bytes)
+    var cursor=0
+    defer {if cursor>0 {pending.removeFirst(cursor)}}
+    while pending.count-cursor>=8 {
+      let offset=pending.startIndex+cursor
+      func field(_ n:Int) -> UInt32 {
+        pending.withUnsafeBytes{$0.loadUnaligned(fromByteOffset:cursor+n,as:UInt32.self)}.littleEndian
+      }
+      let id=field(0)
+      if id==0x4c494146 { // FAIL
+        let count=Int(field(4))
+        guard count<=1048576 else {throw DroidMirroringError.adbProtocol("invalid LIST failure")}
+        if pending.count-cursor<8+count {return false}
+        let reason=String(decoding:pending[(offset+8)..<(offset+8+count)],as:UTF8.self)
+        throw DroidMirroringError.adbProtocol("sync FAIL: "+reason)
+      }
+      guard pending.count-cursor>=20 else {return false}
+      if id==0x454e4f44 {return true} // DONE
+      guard id==0x544e4544 else {throw DroidMirroringError.adbProtocol("unexpected LIST response")} // DENT
+      let size=Int(field(16))
+      guard size>0 && size<=65536 else {throw DroidMirroringError.adbProtocol("invalid LIST name")}
+      guard pending.count-cursor>=20+size else {return false}
+      let raw=pending[(offset+20)..<(offset+20+size)]
+      if let name=String(data:raw,encoding:.utf8), name != ".", name != "..",
+         !name.contains("/"), !name.contains("\0") {
+        entries.append(SyncEntry(mode:field(4),size:field(8),mtime:field(12),name:name))
+      }
+      cursor+=20+size
+    }
+    return false
+  }
+}
+
 /// High-level sync session bound to one device. Open with
 /// `ADBClient.openSyncTransport(serial:)` → wrap in `SyncSession(connection:)`.
 public actor SyncSession {
@@ -68,27 +151,11 @@ public actor SyncSession {
   /// Empty array == empty directory (server still sends DONE).
   public func list(_ remotePath: String) async throws -> [SyncEntry] {
     try await sendFrame(.list, payload: Data(remotePath.utf8))
-    var entries: [SyncEntry] = []
+    var reader=SyncDirectoryReader()
     while true {
-      let id = try await readID()
-      switch id {
-      case .dent:
-        let mode = try await readLEUInt32()
-        let size = try await readLEUInt32()
-        let mtime = try await readLEUInt32()
-        let nameLen = try await readLEUInt32()
-        let name = try await readUTF8(length: Int(nameLen))
-        if name != "." && name != ".." {
-          entries.append(SyncEntry(mode: mode, size: size, mtime: mtime, name: name))
-        }
-      case .done:
-        _ = try await conn.readExact(16)  // 16 bytes of trailing zeros
-        return entries
-      case .fail:
-        throw try await readFail()
-      default:
-        throw DroidMirroringError.adbProtocol("LIST: unexpected id \(id.rawValue)")
-      }
+      try Task.checkCancellation()
+      let chunk=try await conn.readAvailable()
+      if try reader.feed(chunk) {return reader.entries}
     }
   }
 
@@ -144,15 +211,17 @@ public actor SyncSession {
     progress: SyncProgress? = nil
   ) async throws {
     try await sendFrame(.recv, payload: Data(remotePath.utf8))
-    let tmp = local.appendingPathExtension("partial-\(UInt64.random(in: 0..<UInt64.max))")
-    FileManager.default.createFile(atPath: tmp.path, contents: nil)
+    let tmp = local.deletingLastPathComponent().appendingPathComponent(".droid-\(UUID().uuidString).partial")
+    guard FileManager.default.createFile(atPath:tmp.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw DroidMirroringError.fileTransfer("cannot create partial file")}
     guard let handle = try? FileHandle(forWritingTo: tmp) else {
       throw DroidMirroringError.fileTransfer("cannot open \(tmp.path) for writing")
     }
-    defer { try? handle.close() }
+    defer { try? handle.close(); try? FileManager.default.removeItem(at: tmp) }
 
+    var pacer=SyncPacer(serial:progress == nil ? nil : conn.deviceSerial,download:true)
     var transferred: UInt64 = 0
     while true {
+      try Task.checkCancellation()
       let id = try await readID()
       switch id {
       case .data:
@@ -162,13 +231,18 @@ public actor SyncSession {
         try handle.write(contentsOf: chunk)
         transferred += UInt64(chunk.count)
         progress?(transferred, total)
+        try await pacer.pace(transferred)
       case .done:
         _ = try await conn.readExact(4)   // DONE has 4 zero bytes (no size field)
         try handle.close()
-        if FileManager.default.fileExists(atPath: local.path) {
-          try FileManager.default.removeItem(at: local)
+        try Task.checkCancellation()
+        // Legacy LIST and STAT report only 32 bits for files above 4 GiB.
+        if let total, total != transferred && !(transferred > UInt32.max && transferred & 0xffff_ffff == total) {
+          throw DroidMirroringError.fileTransfer("file size changed during transfer")
         }
-        try FileManager.default.moveItem(at: tmp, to: local)
+        if rename(tmp.path,local.path) != 0 {
+          throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+        }
         return
       case .fail:
         try? handle.close()
@@ -194,26 +268,32 @@ public actor SyncSession {
   ) async throws {
     // SEND header payload: "<path>,<mode-as-decimal>"
     let header = "\(remotePath),\(mode)"
-    try await sendFrame(.send, payload: Data(header.utf8))
+    try Task.checkCancellation()
 
     guard let handle = try? FileHandle(forReadingFrom: local) else {
       throw DroidMirroringError.fileTransfer("cannot open \(local.path) for reading")
     }
     defer { try? handle.close() }
 
+    try await sendFrame(.send, payload: Data(header.utf8))
     let total = (try? FileManager.default.attributesOfItem(atPath: local.path)[.size] as? UInt64)
+    var pacer=SyncPacer(serial:progress == nil ? nil : conn.deviceSerial,download:false)
     var transferred: UInt64 = 0
     while true {
+      try Task.checkCancellation()
       let chunk = try handle.read(upToCount: Self.maxChunk) ?? Data()
       if chunk.isEmpty { break }
       try await sendFrame(.data, payload: chunk)
       transferred += UInt64(chunk.count)
       progress?(transferred, total)
+      try await pacer.pace(transferred)
     }
+    try Task.checkCancellation()
+    if let total, transferred != total { throw DroidMirroringError.fileTransfer("source file changed during upload") }
 
     // DONE,<mtime>. mtime is encoded in the message's length field.
     let attrs = (try? FileManager.default.attributesOfItem(atPath: local.path)) ?? [:]
-    let mtime = UInt32((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970)
+    let mtime = UInt32(clamping:Int64((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970))
     var header2 = Data(SyncCommand.done.rawValue.utf8)
     header2.appendLE(UInt32: mtime)
     try await conn.write(header2)
@@ -258,7 +338,7 @@ public actor SyncSession {
 
   private func readLEUInt32() async throws -> UInt32 {
     let bytes = try await conn.readExact(4)
-    return bytes.withUnsafeBytes { $0.load(as: UInt32.self) }.littleEndian
+    return bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian
   }
 
   private func readUTF8(length: Int) async throws -> String {
