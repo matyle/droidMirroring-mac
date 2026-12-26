@@ -48,6 +48,7 @@ public final class MirrorSession: @unchecked Sendable {
     lock.withLock { audioRenderer?.resume() }
   }
 
+  public let meter = StreamMeter()
   private let frameSink: FrameSink
   private var launcher: ScrcpyServerLauncher?
   private var stream: VideoStream?
@@ -67,6 +68,7 @@ public final class MirrorSession: @unchecked Sendable {
   }
 
   public func start(launcher: ScrcpyServerLauncher, options: ScrcpyOptions) async throws {
+    meter.reset()
     state = .starting
     self.launcher = launcher           // store BEFORE launch so stop() can clean up on failure
     let sockets = try await launcher.launch(options)
@@ -81,8 +83,10 @@ public final class MirrorSession: @unchecked Sendable {
     }
 
     let codec: VTDecoder.Codec = options.videoCodec == "h264" ? .h264 : .h265
+    let meter = self.meter
     let sink = frameSink
     let decoder = VTDecoder(codec: codec) { pixelBuffer, pts in
+      meter.frame(pts:pts.value,width:CVPixelBufferGetWidth(pixelBuffer),height:CVPixelBufferGetHeight(pixelBuffer))
       sink(pixelBuffer, pts)
     }
     self.decoder = decoder
@@ -189,6 +193,7 @@ public final class MirrorSession: @unchecked Sendable {
           continue
         }
         let pts = CMTime(value: CMTimeValue(frame.pts), timescale: 1_000_000)
+        meter.packet(bytes:frame.payload.count,pts:frame.isConfig ? nil : pts.value)
         try decoder.feed(packet: frame.payload, pts: pts, isConfig: frame.isConfig)
       } catch is CancellationError {
         return
