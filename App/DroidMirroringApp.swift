@@ -14,6 +14,7 @@ struct DroidMirroringApp: App {
     setvbuf(stderr, nil, _IONBF, 0)
   }
 
+  @AppStorage("showMenuBarIcon") private var showMenuBarIcon=true
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
   /// App version string from Info.plist
@@ -22,32 +23,19 @@ struct DroidMirroringApp: App {
   }
 
   var body: some Scene {
-    // No main window. Mirror is THE product, opened automatically when a
-    // device shows up. Everything else flows through the menu bar.
-
-    MenuBarExtra("macDros", systemImage: "iphone.gen3") {
-      MenuBarContent()
-        .environmentObject(appDelegate.monitor)
+    Window("DroidMirroring", id:"device-home") {
+      DeviceHome().environmentObject(appDelegate.monitor)
     }
-    .menuBarExtraStyle(.window)
+    .defaultSize(width:960,height:640)
+    .defaultLaunchBehavior(.presented)
+    .restorationBehavior(.disabled)
     .commands {
       CommandGroup(replacing: .newItem) {}
-      CommandGroup(after: .toolbar) {
-        Button("Refresh Active Display") {
-          guard let win = NSApp.keyWindow,
-                let controller = win.windowController as? MirrorWindowController,
-                let serial = controller.deviceSerial
-          else { return }
-          let monitor = appDelegate.monitor
-          Task {
-            let device = monitor.devices.first(where: { $0.id == serial })
-              ?? Device(id: serial, state: .online)
-            await SessionCoordinator.shared.refreshActiveDisplay(for: device)
-          }
-        }
-        .keyboardShortcut("r", modifiers: [.command])
+      CommandMenu("手机") {
+        PhoneCommands()
+        Divider()
+        Toggle("在菜单栏显示手机图标",isOn:$showMenuBarIcon)
       }
-
       // About menu
       CommandGroup(after: .appInfo) {
         Button("Check for Updates…") {
@@ -88,11 +76,12 @@ struct DroidMirroringApp: App {
     // menu bar or the Dock-icon-reopen handler. Suppressed on launch so a
     // first run doesn't pop unexpected chrome — discovered devices land in
     // Mirror first.
-    Window("Pair a wireless device", id: WindowID.pairing) {
-      PairingWindow(wireless: ResourceLocator.wirelessClient())
-        .frame(minWidth: 560, minHeight: 420)
+    Window("无线连接", id: WindowID.pairing) {
+      PairingWindow()
     }
-    .windowResizability(.contentSize)
+    .defaultSize(width:620,height:490)
+    .windowResizability(.contentMinSize)
+    .restorationBehavior(.disabled)
     .defaultLaunchBehavior(.suppressed)
   }
 }
@@ -103,7 +92,7 @@ enum WindowID {
   static let pairing = "droidmirroring.pairing"
 }
 
-/// Lifecycle owner now that there is no Window scene to hang `.onAppear` off.
+/// Owns device discovery and Dock reopening.
 /// Holds the singleton `DeviceMonitor`, wires Combine → SessionCoordinator
 /// auto-mirror, and intercepts Quit + Dock-icon-reopen.
 @MainActor
@@ -118,60 +107,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // app is running until they spot the menu bar item. The Dock icon also
     // gives us a proper "click to reopen" target.
     NSApp.setActivationPolicy(.regular)
+    ShortcutRouter.shared.install()
     UNUserNotificationCenter.current().delegate = self
 
     monitor.start()
-    Task { [monitor] in
-      try? await Task.sleep(nanoseconds: 1_500_000_000)
-      // CRITICAL: only sweep if we haven't already auto-mirrored. Otherwise
-      // we'd pkill the scrcpy-server we just launched — symptoms are dead
-      // touch input and frozen IME in the new Mirror window.
-      guard !SessionCoordinator.shared.hasActiveSession else { return }
-      await monitor.sweepStaleScrcpyServers()
-    }
-
+    WirelessLink.shared.start()
     deviceCancellable = monitor.$devices
       .removeDuplicates()
       .sink { devices in
         Task { @MainActor in
-          SessionCoordinator.shared.autoMirrorIfNeeded(devices: devices)
+          WirelessLink.shared.update(devices)
+          SessionCoordinator.shared.autoMirrorIfNeeded(devices: WirelessLink.shared.devices)
         }
       }
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     Task { @MainActor in
+      WirelessLink.shared.stop()
       await SessionCoordinator.shared.shutdownEverything()
       NSApp.reply(toApplicationShouldTerminate: true)
     }
     return .terminateLater
   }
 
-  /// Dock icon clicked while nothing is on screen. We have three live
-  /// possibilities:
-  ///   - device online → open Mirror for it
-  ///   - no device online → open the Pair Wireless Device window
-  ///   - mirror window exists but is minimised → bring it forward
-  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    if hasVisibleWindows { return true }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { false }
 
-    // First: surface an existing minimised Mirror or Files window if any.
-    if let mirror = NSApp.windows.first(where: { $0.windowController is MirrorWindowController }) {
-      NSApp.activate(ignoringOtherApps: true)
-      mirror.makeKeyAndOrderFront(nil)
-      return true
+  func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows:Bool)->Bool {
+    SessionCoordinator.shared.showHome()
+    return false
+  }
+
+  func applicationDockMenu(_ sender:NSApplication)->NSMenu? {
+    let menu=NSMenu()
+    let sessions=SessionCoordinator.shared
+    let target=sessions.homeDevice
+    let status=menu.addItem(withTitle:target.map{$0.displayTitle+" · "+$0.linkName+" 已连接"} ?? "未连接手机",action:nil,keyEquivalent:"")
+    status.isEnabled=false
+    menu.addItem(.separator())
+    for (index,name) in ["设备首页","投屏","文件传输","手机相册"].enumerated() {
+      let item=menu.addItem(withTitle:name,action:#selector(openDockItem(_:)),keyEquivalent:"")
+      item.tag=index
+      item.target=self
+      if index>0 && target==nil {item.action=nil}
     }
+    return menu
+  }
 
-    // Online device with no window → re-open Mirror for it.
-    if let device = monitor.devices.first(where: { $0.state == .online }) {
-      Task { @MainActor in await SessionCoordinator.shared.startMirror(for: device) }
-      return true
+  @objc private func openDockItem(_ sender:NSMenuItem) {
+    let sessions=SessionCoordinator.shared
+    guard let device=sessions.homeDevice else {sessions.showHome();return}
+    NSApp.activate(ignoringOtherApps:true)
+    switch sender.tag {
+    case 1: Task {await sessions.startMirror(for:device)}
+    case 2: sessions.openFiles(for:device).openBrowser()
+    case 3: sessions.openFiles(for:device).openAlbum()
+    default: sessions.showHome()
     }
-
-    // Nothing connected → surface the phone-shaped "no device" placeholder.
-    NSApp.activate(ignoringOtherApps: true)
-    SessionCoordinator.shared.syncWaitingWindow(hasOnlineDevice: false)
-    return true
   }
 
   @objc func openPairing(_ sender: Any?) {
