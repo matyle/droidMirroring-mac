@@ -1,186 +1,274 @@
 import SwiftUI
 import AppKit
 import CoreImage.CIFilterBuiltins
-import ADBKit
 import DeviceDiscovery
+import SharedModels
 
-/// Three-mode wireless ADB pairing sheet.
-struct PairingSheet: View {
+struct PairingSheet:View {
+  @ObservedObject var link:WirelessLink = .shared
   @Environment(\.dismiss) private var dismiss
-  @StateObject private var browser = WirelessBrowser()
-  @State private var mode: Mode = .pairingCode
-  @State private var statusMessage: String?
-  @State private var statusIsError = false
-  @State private var working = false
+  enum Mode:String,CaseIterable {case nearby="附近设备",pair="配对码",qr="二维码",manual="手动连接"}
+  @State var mode:Mode = .nearby
+  @State private var selection:String?
+  @State var input=""
+  @State private var code=""
+  @State private var firstTime=false
+  @State private var scanned=false
+  @State private var qrName="DroidMirroring-"+UUID().uuidString.prefix(8)
+  @State private var password=String(format:"%06d",Int.random(in:0..<1_000_000))
+  @FocusState private var field:Field?
+  enum Field {case address,code}
 
-  let wireless: ADBWirelessClient
-
-  enum Mode: String, CaseIterable, Identifiable {
-    case qr = "QR Code"
-    case pairingCode = "Pairing Code"
-    case manualIP = "Manual IP"
-    var id: String { rawValue }
-    var localizedTitle: LocalizedStringKey { LocalizedStringKey(rawValue) }
+  private var selected:WirelessEndpoint? {
+    if link.candidates.count==1 {return link.candidates.first}
+    return link.candidates.first{$0.id==selection}
   }
+  private var address:WirelessEndpoint? {WirelessEndpoint.parse(input)}
+  private var pairing:Bool {mode == .pair || (mode == .manual && firstTime)}
+  private var correction:WirelessEndpoint? {
+    guard let address else {return nil}
+    let samePort=(firstTime ? link.candidates:link.connections).filter{$0.port==address.port}
+    guard samePort.count==1,samePort[0].host != address.host else {return nil}
+    return samePort.first
+  }
+  private var manualHint:String? {
+    guard let address else {return input.isEmpty ? nil:"请使用「IP:端口」格式，端口范围为 1 至 65535。"}
+    if firstTime && link.connections.contains(where:{$0.address == address.address}) {
+      return "这是已发现的连接端口。配对请用手机配对码弹窗里的临时端口。"
+    }
+    if !firstTime && link.candidates.contains(where:{$0.address == address.address}) {
+      return "这是配对端口，请切到「首次配对」并填写配对码。"
+    }
+    return nil
+  }
+  private var defaultNotice:WirelessLink.Notice {
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      header
-      Picker("", selection: $mode) {
-        ForEach(Mode.allCases) { Text($0.localizedTitle).tag($0) }
+    if let d=link.online.first,mode == .nearby {
+      return .init(.success,"无线调试已连接",d.displayTitle+" · "+link.address(d))
+    }
+    if let issue=link.discoveryError,link.endpoints.isEmpty,mode != .manual {return .init(.warning,"请检查本地网络权限",issue)}
+    if mode == .manual {
+      if let hint=manualHint {return .init(.warning,"请检查地址",hint)}
+      if let correction {
+        return .init(.warning,"地址可能来自 VPN","同一端口发现了 Wi-Fi 地址 "+correction.address+"，请核对后使用。")
       }
-      .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 24).padding(.bottom, 16)
-      Group {
-        switch mode {
-        case .qr: QRPane(browser: browser, wireless: wireless, status: bindStatus, working: $working)
-        case .pairingCode: PairingCodePane(browser: browser, wireless: wireless, status: bindStatus, working: $working)
-        case .manualIP: ManualIPPane(wireless: wireless, status: bindStatus, working: $working)
+    }
+    if mode == .qr {return .init(.info,"等待扫码","扫码后会自动配对，并查找这台手机的连接端口。")}
+    if mode == .pair && selected==nil {
+      return .init(.info,link.candidates.isEmpty ? "等待手机显示配对码":"请选择手机","未发现设备时可选择「手动连接」→「首次配对」。")
+    }
+    if pairing {return .init(.info,"请输入 6 位配对码","保持手机配对码弹窗开启，配对完成后会自动连接。")}
+    if mode == .manual {return .init(.info,"已配对的手机无需配对码","请使用无线调试主页的连接端口，避免使用 VPN 虚拟地址。")}
+    if link.devices.contains(where:{$0.state == .unauthorized}) {return .init(.warning,"等待手机授权","请解锁手机并确认调试授权。")}
+    if link.devices.contains(where:{$0.state == .offline}) {return .init(.warning,"ADB 显示设备离线","请刷新并检查手机的 Wi-Fi 地址。使用 VPN 时请核对实际局域网地址。")}
+    if !link.connections.isEmpty {return .init(.info,"发现 \(link.connections.count) 台设备","已配对的手机可以直接连接。首次连接请选择配对码或二维码。")}
+    return .init(.info,link.searching ? "正在查找附近设备…":"暂未发现手机","请检查同一 Wi-Fi、无线调试和本地网络权限，或使用手动连接。")
+  }
+
+  private var header:some View {
+    VStack(spacing:0) {
+      HStack(spacing:12) {
+        Image(systemName:"wifi").font(.system(size:19,weight:.semibold)).foregroundStyle(Color.accentColor)
+          .frame(width:40,height:40).background(Color.accentColor.opacity(0.12),in:RoundedRectangle(cornerRadius:11))
+        VStack(alignment:.leading,spacing:3) {
+          Text("连接 Android 手机").font(.title3.bold())
+          Text("设置 → 开发者选项 → 无线调试").font(.callout).foregroundStyle(.secondary)
         }
-      }.padding(.horizontal, 24).frame(minHeight: 320)
-      footer
-    }.frame(width: 560).onAppear { browser.start() }.onDisappear { browser.stop() }
-  }
-
-  private var header: some View {
-    HStack {
-      VStack(alignment: .leading, spacing: 2) { Text("Add Wireless Device").font(.title2.bold()); Text("On your Android device: Settings → Developer options → Wireless debugging").font(.caption).foregroundStyle(.secondary) }
-      Spacer()
-      Button(action: { dismiss() }) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
-    }.padding(24)
-  }
-
-  private var footer: some View {
-    HStack(spacing: 8) {
-      if let msg = statusMessage { Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").foregroundStyle(statusIsError ? .red : .green); Text(msg).font(.callout).foregroundStyle(.secondary) }
-      Spacer(); if working { ProgressView().scaleEffect(0.6) }
-      Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-    }.padding(16).background(.thickMaterial)
-  }
-
-  private var bindStatus: (String?, Bool) -> Void { { msg, isError in statusMessage = msg; statusIsError = isError } }
-}
-
-private struct QRPane: View {
-  @ObservedObject var browser: WirelessBrowser; let wireless: ADBWirelessClient; let status: (String?, Bool) -> Void; @Binding var working: Bool
-  @State private var sessionName = "DroidMirroring-\(Int.random(in: 1000...9999))"; @State private var sessionPassword = String(format: "%06d", Int.random(in: 0..<1_000_000)); @State private var pairingTriggered = false
-  private var qrPayload: String { "WIFI:T:ADB;S:\(sessionName);P:\(sessionPassword);;" }
-  var body: some View {
-    HStack(alignment: .top, spacing: 24) {
-      qrImage.interpolation(.none).resizable().scaledToFit().frame(width: 220, height: 220).padding(8).background(.white, in: RoundedRectangle(cornerRadius: 8))
-      VStack(alignment: .leading, spacing: 12) {
-        Step(n: 1, text: "On Android, tap **Pair device with QR code** in Wireless debugging.")
-        Step(n: 2, text: "Point the camera at this QR code.")
-        Step(n: 3, text: "DroidMirroring auto-pairs as soon as the device appears.")
-        if working { ProgressView("Pairing…").progressViewStyle(.linear) }
         Spacer()
-        Button("Regenerate") { sessionName = "DroidMirroring-\(Int.random(in: 1000...9999))"; sessionPassword = String(format: "%06d", Int.random(in: 0..<1_000_000)); pairingTriggered = false }.font(.caption).disabled(working)
-      }.frame(maxWidth: .infinity, alignment: .leading)
-    }.onChange(of: browser.pairingCandidates) { _, candidates in
-      guard !pairingTriggered, !working else { return }
-      guard let match = candidates.first(where: { $0.serviceName == sessionName }) else { return }
-      pairingTriggered = true; autoPair(with: match)
-    }
+        Button {link.refresh();scanned=false} label:{Label("刷新",systemImage:"arrow.clockwise")}
+          .disabled(link.busy).help("重新查找附近的无线设备")
+      }.padding(.bottom,18)
+      Picker("连接方式",selection:$mode) {
+        ForEach(Mode.allCases,id:\.self) {Text($0.rawValue).tag($0)}
+      }.pickerStyle(.segmented).labelsHidden().disabled(link.busy)
+    }.padding(.horizontal,24).padding(.top,20).padding(.bottom,14)
+    .frame(maxWidth:.infinity)
   }
-  private func autoPair(with endpoint: WirelessEndpoint) {
-    working = true; status(String(localized: "Found \(endpoint.serviceName) — pairing…"), false)
-    Task {
-      defer { Task { @MainActor in working = false } }
-      do {
-        try await wireless.pair(host: endpoint.host, port: endpoint.port, code: sessionPassword)
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        if let live = browser.connectableDevices.first {
-          try await wireless.connect(host: live.host, port: live.port)
-          SessionCoordinator.shared.trustDevice("\(live.host):\(live.port)")
+
+  var body:some View {
+    VStack(spacing:0) {
+      header
+      ScrollView {
+        VStack(alignment:.leading,spacing:15) {
+          switch mode {
+          case .nearby:nearby
+          case .manual:manual
+          case .pair:pairingView
+          case .qr:qr
+          }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,24).padding(.vertical,10)
+      }.disabled(link.busy)
+      Divider()
+      footer
+    }
+    .background(Color(nsColor:.windowBackgroundColor))
+    .frame(minWidth:570,idealWidth:620,minHeight:462,idealHeight:490)
+    .onChange(of:mode) { _,value in
+      code="";selection=nil;scanned=false
+      if link.pairedHost==nil || value != .manual {link.clearNotice()}
+      if value == .qr {checkQR()}
+    }
+    .onChange(of:link.candidates) {_,_ in checkQR()}
+    .onChange(of:link.pairedHost) {_,host in
+      guard let host else {return}
+      mode = .manual;firstTime=false;code="";input=host+":"
+      field = .address
+    }
+    .onChange(of:link.busy) {_,busy in if !busy {code=""}}
+    .onAppear {
+      if let host=link.pairedHost,link.online.isEmpty {mode = .manual;firstTime=false;input=host+":"}
+    }
+    .onDisappear {code="";regenerate()}
+  }
+  private var nearby:some View {
+    VStack(alignment:.leading,spacing:12) {
+      Toggle("自动重连已配对的手机",isOn:$link.automatic).toggleStyle(.switch)
+        .controlSize(.small).frame(maxWidth:.infinity,alignment:.leading)
+      if link.connections.isEmpty && link.online.isEmpty {
+        VStack(spacing:9) {
+          Image(systemName:"iphone.radiowaves.left.and.right").font(.system(size:32)).foregroundStyle(.secondary)
+          Text(link.searching ? "正在查找手机…":"没有发现无线设备").font(.headline)
+          Text("让手机和 Mac 连接同一 Wi-Fi，并打开无线调试。").foregroundStyle(.secondary)
+          HStack {
+            Button("首次配对"){mode = .pair}.buttonStyle(.borderedProminent)
+            Button("输入 IP 和端口"){mode = .manual}
+          }.padding(.top,5)
+        }.frame(maxWidth:.infinity,minHeight:162)
+      } else {
+        ForEach(link.online) { d in
+          row(d.displayTitle,link.address(d)) {
+            Label("已连接",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+          }
         }
-        await MainActor.run { status(String(localized: "Paired — check the sidebar."), false) }
-      } catch let err as ADBWirelessClient.WirelessError { await MainActor.run { status(humanError(err), true); pairingTriggered = false } }
-      catch { await MainActor.run { status("\(error)", true); pairingTriggered = false } }
-    }
-  }
-  private var qrImage: Image {
-    let context = CIContext(); let filter = CIFilter.qrCodeGenerator(); filter.message = Data(qrPayload.utf8); filter.correctionLevel = "M"
-    guard let output = filter.outputImage, let cg = context.createCGImage(output, from: output.extent) else { return Image(systemName: "qrcode") }
-    return Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
-  }
-}
-
-private struct Step: View { let n: Int; let text: LocalizedStringKey
-  var body: some View { HStack(alignment: .top, spacing: 8) { Text("\(n)").font(.caption.bold()).frame(width: 20, height: 20).background(Color.accentColor.opacity(0.15), in: Circle()); Text(text).font(.callout) } }
-}
-
-private struct PairingCodePane: View {
-  @ObservedObject var browser: WirelessBrowser; let wireless: ADBWirelessClient; let status: (String?, Bool) -> Void; @Binding var working: Bool
-  @State private var selection: WirelessEndpoint.ID?; @State private var code: String = ""
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Step(n: 1, text: "On Android: **Pair device with pairing code**.")
-      Step(n: 2, text: "Pick the device below, type the 6-digit code shown on it.")
-      let candidates = browser.pairingCandidates
-      if candidates.isEmpty { VStack(spacing: 6) { ProgressView().scaleEffect(0.7); Text("Searching for devices…").font(.callout).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 100, alignment: .center) }
-      else { List(selection: $selection) { ForEach(candidates) { ep in HStack { Image(systemName: "iphone.gen3").foregroundStyle(.tint); VStack(alignment: .leading) { Text(ep.displayName).font(.callout); Text("\(ep.host):\(ep.port)").font(.caption.monospaced()).foregroundStyle(.secondary) } }.tag(ep.id) } }.listStyle(.bordered).frame(minHeight: 120) }
-      HStack {
-        TextField("123456", text: $code).textFieldStyle(.roundedBorder).frame(width: 140).font(.body.monospaced()).onChange(of: code) { _, new in code = String(new.filter(\.isNumber).prefix(6)) }
-        Button("Pair & Connect") { pair() }.disabled(selection == nil || code.count != 6 || working).keyboardShortcut(.defaultAction)
+        ForEach(link.connections.filter{link.device($0)==nil}) { ep in
+          row(link.isKnown(ep) ? "已配对的手机":ep.displayName,ep.address) {
+            Button("连接"){link.connect(ep)}.buttonStyle(.borderedProminent)
+          }
+        }
+        Text("手机重新开启无线调试后端口可能改变，应用会自动查找最新地址。")
+          .font(.callout).foregroundStyle(.secondary)
       }
     }
   }
-  private func pair() {
-    guard let id = selection, let endpoint = browser.pairingCandidates.first(where: { $0.id == id }) else { return }
-    working = true; status(nil, false)
-    Task {
-      defer { Task { @MainActor in working = false } }
-      do {
-        try await wireless.pair(host: endpoint.host, port: endpoint.port, code: code)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        if let live = browser.connectableDevices.first {
-          try await wireless.connect(host: live.host, port: live.port)
-          SessionCoordinator.shared.trustDevice("\(live.host):\(live.port)")
-        }
-        await MainActor.run { status(String(localized: "Paired — device should appear in the sidebar."), false) }
-      } catch let err as ADBWirelessClient.WirelessError { await MainActor.run { status(humanError(err), true) } }
-      catch { await MainActor.run { status("\(error)", true) } }
-    }
-  }
-}
-
-private struct ManualIPPane: View {
-  let wireless: ADBWirelessClient; let status: (String?, Bool) -> Void; @Binding var working: Bool
-  @State private var host: String = ""; @State private var port: String = ""; @State private var pairCode: String = ""
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Step(n: 1, text: "On Android: **Wireless debugging → Pair device with pairing code**. Read off the IP, port, and 6-digit code.")
-      Step(n: 2, text: "Type them here — leave code blank if you've already paired this device once.")
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 4) { Text("IP").font(.caption).foregroundStyle(.secondary).frame(width: 40, alignment: .leading); TextField("192.168.1.42", text: $host).textFieldStyle(.roundedBorder); Text(":").foregroundStyle(.secondary); TextField("port", text: $port).textFieldStyle(.roundedBorder).frame(width: 90).font(.body.monospaced()).onChange(of: port) { _, new in port = String(new.filter(\.isNumber).prefix(5)) } }
-        HStack(spacing: 4) { Text("Code").font(.caption).foregroundStyle(.secondary).frame(width: 40, alignment: .leading); TextField("123456 (optional)", text: $pairCode).textFieldStyle(.roundedBorder).frame(width: 180).font(.body.monospaced()).onChange(of: pairCode) { _, new in pairCode = String(new.filter(\.isNumber).prefix(6)) }; Text("required for first-time pairing").font(.caption).foregroundStyle(.secondary) }
+  private func row<C:View>(_ name:String,_ subtitle:String,@ViewBuilder control:()->C)->some View {
+    HStack(spacing:12) {
+      Image(systemName:"iphone").font(.title2).foregroundStyle(Color.accentColor)
+      VStack(alignment:.leading,spacing:5) {
+        Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
+        Text(subtitle).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
       }
-      HStack { Spacer(); Button(pairCode.isEmpty ? "Connect" : "Pair & Connect") { go() }.disabled(host.isEmpty || Int(port) == nil || working || (!pairCode.isEmpty && pairCode.count != 6)).keyboardShortcut(.defaultAction) }
       Spacer()
+      control()
+    }.padding(16).background(.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:12))
+  }
+  @ViewBuilder private var pairingView:some View {
+    Text("在手机上点「使用配对码配对设备」，并保持弹窗开启。").font(.headline)
+    if link.candidates.isEmpty {
+      HStack {
+        Text("等待配对设备出现…").foregroundStyle(.secondary)
+        Spacer()
+        Button("手动输入配对地址"){mode = .manual;firstTime=true;input=""}
+      }.padding(14).background(.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
+    } else {
+      ForEach(link.candidates) {ep in
+        row(ep.displayName,ep.address) {
+          Button(selected==ep ? "已选中":"选择") {selection=ep.id;code="";field = .code}
+            .disabled(selected==ep)
+        }
+      }
+    }
+    codeField
+    actionButton(selected)
+  }
+  @ViewBuilder private var manual:some View {
+    Picker("用途",selection:$firstTime) {
+      Text("已配对，直接连接").tag(false)
+      Text("首次配对").tag(true)
+    }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
+    .onChange(of:firstTime){_,_ in code="";if link.pairedHost==nil {link.clearNotice()}}
+    VStack(alignment:.leading,spacing:7) {
+      Text(firstTime ? "配对码弹窗里的 IP 和端口":"无线调试主页的 IP 和端口").font(.headline)
+      TextField("例如 192.168.1.20:37531",text:$input)
+        .textFieldStyle(.roundedBorder).font(.body.monospaced()).controlSize(.large).focused($field,equals:.address)
+        .onChange(of:input) {_,_ in if link.pairedHost==nil || address != nil {link.clearNotice()}}
+      if let correction {
+        Button("使用发现的 Wi-Fi 地址 "+correction.address) {input=correction.address;link.clearNotice()}.buttonStyle(.link)
+      } else {
+        Text(firstTime ? "配对端口是临时的，与无线调试主页的连接端口不同。" : "可直接粘贴整行地址。若手机开了 VPN，请使用 Wi-Fi 详情中的 IP。")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+    }
+    if firstTime {codeField}
+    actionButton(address)
+  }
+  private var codeField:some View {
+    HStack {
+      Text("配对码").font(.headline)
+      SecureField("6 位数字",text:$code).textFieldStyle(.roundedBorder).frame(width:155)
+        .focused($field,equals:.code).controlSize(.large)
+        .onChange(of:code) {_,value in
+          code=String(value.filter{$0.isASCII && $0.isNumber}.prefix(6))
+          if !value.isEmpty {link.clearNotice()}
+        }
     }
   }
-  private func go() {
-    guard let portNum = Int(port) else { status(String(localized: "Port must be a number."), true); return }
-    working = true; status(nil, false); let needsPair = !pairCode.isEmpty; let code = pairCode
-    Task {
-      defer { Task { @MainActor in working = false } }
-      do {
-        if needsPair { try await wireless.pair(host: host, port: portNum, code: code); await MainActor.run { status(String(localized: "Paired. Connecting…"), false) }; try? await Task.sleep(nanoseconds: 800_000_000); await MainActor.run { status(String(localized: "Paired — enter the main IP:port (different number) to connect."), false) } }
-        else { try await wireless.connect(host: host, port: portNum); await MainActor.run { SessionCoordinator.shared.trustDevice("\(host):\(portNum)") }; await MainActor.run { status(String(localized: "Connected."), false) } }
-      } catch let err as ADBWirelessClient.WirelessError { await MainActor.run { status(humanError(err), true) } }
-      catch { await MainActor.run { status("\(error)", true) } }
+  private func actionButton(_ ep:WirelessEndpoint?)->some View {
+    HStack {
+      Spacer()
+      Button(pairing ? "配对并连接":"连接") {
+        guard let ep else {return}
+        field=nil
+        if pairing {link.pair(ep,code:code)} else {link.connect(ep)}
+      }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+        .disabled(ep==nil || (pairing && code.count != 6) || (mode == .manual && manualHint != nil))
     }
   }
-}
-
-private func humanError(_ err: ADBWirelessClient.WirelessError) -> String {
-  switch err {
-  case .missingMDNS: return String(localized: "No wireless ADB service found on this network.")
-  case .pairingTimeout: return String(localized: "Pairing timed out — keep the pair screen open on the device.")
-  case .pairingInvalidCode: return String(localized: "Wrong pairing code — try again.")
-  case .pairingSwitchFailed: return String(localized: "Device rejected the pairing.")
-  case .connectUnverified: return String(localized: "Device is not authorized — accept the prompt on Android.")
-  case .addressInvalid(let s): return String(localized: "Invalid address: \(s)")
-  case .adbMissing: return String(localized: "Bundled adb is missing — reinstall DroidMirroring.")
-  case .adb(let s): return s.isEmpty ? String(localized: "adb returned an unknown error.") : s
+  private var qr:some View {
+    HStack(spacing:20) {
+      qrImage.interpolation(.none).resizable().scaledToFit().frame(width:188,height:188).padding(10)
+        .background(.white,in:RoundedRectangle(cornerRadius:12))
+      VStack(alignment:.leading,spacing:14) {
+        Text("用手机扫码配对").font(.headline)
+        Text("在无线调试页面选择「使用二维码配对设备」，扫描左侧二维码。").fixedSize(horizontal:false,vertical:true)
+        Button("重新生成"){regenerate();link.clearNotice()}
+      }
+    }
+  }
+  private func regenerate() {
+    qrName="DroidMirroring-"+UUID().uuidString.prefix(8)
+    password=String(format:"%06d",Int.random(in:0..<1_000_000))
+    scanned=false
+  }
+  private func checkQR() {
+    guard mode == .qr,!scanned,!link.busy,let ep=link.candidates.first(where:{$0.serviceName==qrName}) else {return}
+    scanned=true;link.pair(ep,code:password)
+  }
+  private var qrImage:Image {
+    let filter=CIFilter.qrCodeGenerator()
+    filter.message=Data("WIFI:T:ADB;S:\(qrName);P:\(password);;".utf8)
+    filter.correctionLevel="M"
+    guard let result=filter.outputImage,let cg=CIContext().createCGImage(result,from:result.extent) else {return Image(systemName:"qrcode")}
+    return Image(nsImage:NSImage(cgImage:cg,size:.zero))
+  }
+  private var footer:some View {
+    let notice=link.message ?? defaultNotice
+    return HStack(alignment:.center,spacing:12) {
+      if link.busy {ProgressView().controlSize(.small).frame(width:21)}
+      else {
+        Image(systemName:notice.level == .success ? "checkmark.circle.fill":notice.level == .info ? "info.circle":"exclamationmark.triangle.fill")
+          .font(.title3).foregroundStyle(notice.level == .success ? Color.green:notice.level == .error ? Color.red:notice.level == .warning ? Color.orange:Color.secondary)
+      }
+      VStack(alignment:.leading,spacing:4) {
+        Text(notice.title).font(.headline)
+        Text(notice.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+      }
+      Spacer(minLength:6)
+      if link.discoveryError != nil && link.online.isEmpty && !link.busy {
+        Button("本地网络设置") {if let url=URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {NSWorkspace.shared.open(url)}}
+      }
+      if link.busy {Button("取消"){link.cancel()}.keyboardShortcut(.cancelAction)}
+      else {Button("完成"){dismiss()}.keyboardShortcut(.cancelAction)}
+    }.padding(.horizontal,22).padding(.vertical,14).frame(maxWidth:.infinity,minHeight:80,alignment:.leading)
+      .background(Color(nsColor:.controlBackgroundColor))
   }
 }

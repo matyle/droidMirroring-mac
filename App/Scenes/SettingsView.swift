@@ -14,25 +14,26 @@ struct SettingsView: View {
   var body: some View {
     HStack(spacing: 0) {
       SettingsSidebar(page: $page)
-      VStack(alignment: .leading, spacing: 18) {
+      VStack(alignment: .leading, spacing: 13) {
         Text(page.title)
           .font(.system(size: 22, weight: .bold))
         switch page {
-        case .general: GeneralPage()
-        case .mirror: MirrorPage()
+        case .general: ScrollView { GeneralPage().padding(.trailing,8) }
+        case .shortcuts: ShortcutPreferences()
+        case .mirror: ScrollView { MirrorPage().padding(.trailing, 8) }
         case .phone: PhonePage()
         case .appearance: AppearancePage()
         case .advanced: AdvancedPage()
         }
         Spacer(minLength: 0)
       }
-      .padding(EdgeInsets(top: 16, leading: 28, bottom: 24, trailing: 28))
+      .padding(EdgeInsets(top: 43, leading: 28, bottom: 20, trailing: 28))
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(Palette.content)
     }
     // Fills the window: it gains the title bar's height once that bar turns transparent.
     .frame(width: 780)
-    .frame(minHeight: 540, maxHeight: .infinity)
+    .frame(minHeight: 590, idealHeight: 650, maxHeight: .infinity)
     .ignoresSafeArea()
     .tint(Palette.accent)
     .background(TransparentTitleBar())
@@ -40,12 +41,13 @@ struct SettingsView: View {
 }
 
 enum SettingsPage: String, CaseIterable {
-  case general, mirror, phone, appearance, advanced
+  case general, mirror, shortcuts, phone, appearance, advanced
 
   var title: LocalizedStringKey {
     switch self {
     case .general: "General"
     case .mirror: "Mirror"
+    case .shortcuts: "快捷键"
     case .phone: "Phone"
     case .appearance: "Appearance"
     case .advanced: "Advanced"
@@ -56,6 +58,7 @@ enum SettingsPage: String, CaseIterable {
     switch self {
     case .general: "slider.horizontal.3"
     case .mirror: "display"
+    case .shortcuts: "keyboard"
     case .phone: "iphone"
     case .appearance: "paintpalette.fill"
     case .advanced: "wrench.and.screwdriver.fill"
@@ -66,6 +69,7 @@ enum SettingsPage: String, CaseIterable {
     switch self {
     case .general: Palette.gray
     case .mirror: Palette.indigo
+    case .shortcuts: Palette.blue
     case .phone: Palette.green
     case .appearance: Palette.pink
     case .advanced: Palette.slate
@@ -351,20 +355,43 @@ private struct ChoiceCard<Label: View>: View {
 // MARK: - Pages
 
 private struct GeneralPage: View {
+  @AppStorage("stats.size") var size=true
+  @AppStorage("stats.fps") var fps=true
+  @AppStorage("stats.rate") var rate=true
+  @AppStorage("mirror.restoreUSB") var restoreUSB=true
+  @AppStorage("stats.pacing") var pacing=false
+  @AppStorage("stats.delay") var delay=true
   @AppStorage("launchAtLogin") private var launchAtLogin = false
   @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
-  @AppStorage("mirror.autoOnConnect") private var autoMirror = true
+  @AppStorage("mirror.autoOnConnect") private var autoMirror = false
+  @ObservedObject private var wireless=WirelessLink.shared
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       SettingsCard("Startup") {
         ToggleRow(title: "Launch at login", symbol: "power", tint: Palette.gray, isOn: $launchAtLogin)
         RowDivider()
-        ToggleRow(title: "Show in menu bar", symbol: "menubar.rectangle", tint: Palette.blue, isOn: $showMenuBarIcon)
+        ToggleRow(title: "在菜单栏显示手机图标", subtitle:"也可从屏幕顶部的「手机」菜单打开相册、文件和实时参数", symbol: "menubar.rectangle", tint: Palette.blue, isOn: $showMenuBarIcon)
       }
-      SettingsCard("Connection") {
-        ToggleRow(title: "Open mirror when a phone connects", symbol: "bolt.fill", tint: Palette.green, isOn: $autoMirror)
+      SettingsCard("连接") {
+        ToggleRow(title:"自动重连已配对的手机",subtitle:"没有在线设备时，按手机广播的最新 Wi-Fi 地址重试。ADB 自身也可能恢复已配对连接。",symbol:"wifi",tint:Palette.blue,isOn:$wireless.automatic)
+        RowDivider()
+        ToggleRow(title: "连接已信任的手机后自动投屏", symbol: "bolt.fill", tint: Palette.green, isOn: $autoMirror)
+        RowDivider()
+        ToggleRow(title:"自动恢复 USB 投屏",subtitle:"自动连接 Wi-Fi 后，数据线稳定 3 秒就切回 USB。手动选择 Wi-Fi 和录屏期间不切换。",symbol:"cable.connector",tint:Palette.blue,isOn:$restoreUSB)
       }
+      SettingsCard("菜单栏连接信息") {
+        ToggleRow(title:"分辨率",symbol:"display",tint:Palette.blue,isOn:$size)
+        RowDivider()
+        ToggleRow(title:"实际帧率",symbol:"speedometer",tint:Palette.green,isOn:$fps)
+        RowDivider()
+        ToggleRow(title:"接收帧率和帧间隔",subtitle:"对比手机发来的画面和 Mac 实际显示的节奏",symbol:"waveform.path.ecg",tint:Palette.green,isOn:$pacing)
+        RowDivider()
+        ToggleRow(title:"视频带宽",symbol:"chart.bar",tint:Palette.blue,isOn:$rate)
+        RowDivider()
+        ToggleRow(title:"ADB 往返与解码延迟",symbol:"timer",tint:Palette.green,isOn:$delay)
+      }
+
     }
   }
 }
@@ -372,7 +399,15 @@ private struct GeneralPage: View {
 private struct MirrorPage: View {
   @AppStorage("mirror.codec") private var codec = "h265"
   @AppStorage("mirror.bitrate") private var bitrate = 4
-  @AppStorage("mirror.maxFps") private var maxFps = 60
+  @AppStorage("mirror.maxFps") private var maxFps = 30
+  @AppStorage("mirror.maxEdge") private var edge=1600
+  @AppStorage("pad.haptic") private var haptic=true
+  @AppStorage("pad.reverseVertical") private var reverseVertical=true
+  @AppStorage("pad.touch") private var touch=true
+  @AppStorage("pad.homeTravelMM") private var homeDistance=RecentSwipe.standardTravel
+  @AppStorage("pad.recents") private var recentGesture=true
+  @AppStorage("pad.assistLeft") private var assistLeft=true
+  @AppStorage("pad.optionBack") private var back=true
   @AppStorage("mirror.audioOutput") private var audioOutput = "mac"  // "mac" | "both" | "phone" | "none"
   @AppStorage("mirror.audioSource") private var audioSource = "auto" // "auto" | "output" | "playback" | "mic"
   @AppStorage(DesktopMouseInput.defaultsKey) private var desktopMouseInput = DesktopMouseInput.fallback.rawValue
@@ -439,7 +474,42 @@ private struct MirrorPage: View {
         }
       }
 
+      SettingsCard("触控板") {
+        ToggleRow(title:"三指手势",subtitle:"上滑停住直接看最近任务，连续滑出抬手回桌面。下滑退出最近任务或在桌面打开控制中心。",symbol:"square.stack",tint:Palette.green,isOn:$recentGesture)
+        if recentGesture {
+          RowDivider()
+          HStack {
+            Text("上滑行程偏好")
+            Spacer()
+            Picker("上滑行程偏好",selection:$homeDistance) {
+              Text("短").tag(20.0)
+              Text("标准").tag(26.0)
+              Text("长").tag(32.0)
+            }.labelsHidden().pickerStyle(.segmented).frame(width:208)
+          }.padding(.horizontal,14).frame(minHeight:46)
+          RowDivider()
+          ToggleRow(title:"滑到回桌面时轻触反馈",subtitle:"支持力度触控的触控板会轻震一下",symbol:"hand.tap",tint:Palette.green,isOn:$haptic)
+        }
+        RowDivider()
+        ToggleRow(title:"反转双指上下滚动",subtitle:"只改变触控板纵向滚动，保留横滑和鼠标滚轮方向",symbol:"arrow.up.arrow.down",tint:Palette.blue,isOn:$reverseVertical)
+        RowDivider()
+        ToggleRow(title:"双指上下滑动模拟触摸",symbol:"hand.draw",tint:Palette.blue,isOn:$touch)
+        RowDivider()
+        ToggleRow(title:"双指左滑翻页辅助",subtitle:"缩短左滑翻页的行程，右滑保持原样",symbol:"arrow.left",tint:Palette.blue,isOn:$assistLeft)
+        RowDivider()
+        ToggleRow(title:"按住 ⌥ 双指横滑返回",subtitle:"直接双指左右滑动可滚动、翻页或切换图片",symbol:"arrow.left.and.right",tint:Palette.green,isOn:$back)
+      }
       SettingsCard("Video") {
+        HStack {
+          Text("长边上限 · 下次投屏生效")
+          Spacer()
+          Picker("长边上限",selection:$edge) {
+            ForEach([1280,1600,1920,2160,0],id:\.self){ n in
+              Text(n==0 ? "原生":"\(n) px").tag(n)
+            }
+          }.labelsHidden().frame(width:128)
+        }.padding(.horizontal,14).frame(minHeight:46)
+        RowDivider()
         HStack {
           Text("Codec").font(.system(size: 13))
           Spacer()
@@ -551,7 +621,7 @@ private struct MirrorPage: View {
 }
 
 private struct PhonePage: View {
-  @AppStorage("mirror.autoScreenOff") private var autoScreenOff = true
+  @AppStorage("mirror.autoScreenOff") private var autoScreenOff = false
   @AppStorage("mirror.keepAwake") private var keepAwake = true
   @AppStorage("mirror.clipboardSync") private var clipboardSync = true
   @AppStorage(NotificationBridge.defaultsKey) private var notificationSync = false
@@ -559,8 +629,9 @@ private struct PhonePage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       SettingsCard("Phone screen") {
-        ToggleRow(title: "Turn off phone screen while mirroring", symbol: "moon.fill",
+        ToggleRow(title: "开始投屏时息屏", subtitle:"仅在连接时执行一次。关闭开关会立即亮屏。", symbol: "moon.fill",
                   tint: Palette.indigo, isOn: $autoScreenOff)
+          .onChange(of:autoScreenOff) {_,off in SessionCoordinator.shared.setPhoneScreenPreference(off)}
         RowDivider()
         ToggleRow(title: "Keep phone awake while mirroring",
                   subtitle: "The phone won't auto-lock until mirroring ends.",

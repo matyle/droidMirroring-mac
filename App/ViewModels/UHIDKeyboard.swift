@@ -129,7 +129,18 @@ final class UHIDKeyboardManager {
     pressedKeys.removeAll { $0 == h }; sync(e); flush(); return true
   }
 
-  func handleFlagsChanged(with e: NSEvent) { sync(e); flush() }
+  func handleFlagsChanged(with e: NSEvent) {
+    // A lone Command/Option press may start a local shortcut. Wait for an actual
+    // forwarded key before sending a modifier, and always release a held one.
+    guard activeModifiers != 0 || !pressedKeys.isEmpty else {return}
+    sync(e); flush()
+  }
+  func releaseAll() {
+    guard activeModifiers != 0 || !pressedKeys.isEmpty else {return}
+    activeModifiers=0
+    pressedKeys.removeAll()
+    flush()
+  }
 
   /// ⌘ goes out as Ctrl, like Control: copy, paste, select all and undo are Ctrl combinations
   /// in Android apps and on Windows PCs reached through remote-desktop apps, and a lone Meta
