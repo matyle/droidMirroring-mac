@@ -11,6 +11,7 @@ command -v xcodegen >/dev/null   || echo "  (optional) xcodegen missing: brew in
 
 bash "${SCRIPT_DIR}/fetch-scrcpy-server.sh"
 bash "${SCRIPT_DIR}/fetch-adb.sh"
+bash "${SCRIPT_DIR}/build-album-thumb.sh"
 
 echo "==> Resolving SwiftPM packages"
 for pkg in "${SCRIPT_DIR}/.."/Packages/*/; do

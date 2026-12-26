@@ -52,6 +52,9 @@ targets:
           set -e
           SRC="${SRCROOT}/App/Resources"
           DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          if [ -f "${SRC}/AlbumThumb.jar" ]; then
+            cp -f "${SRC}/AlbumThumb.jar" "${DST}/AlbumThumb.jar"
+          fi
           if [ -f "${SRC}/adb" ]; then
             cp -f "${SRC}/adb" "${DST}/adb"
             chmod +x "${DST}/adb"
