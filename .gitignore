@@ -54,3 +54,7 @@ website/node_modules/
 website/dist/
 website/.astro/
 /App/Resources/AlbumThumb.jar
+
+# Android Gradle
+.gradle/
+Android/app/build/
