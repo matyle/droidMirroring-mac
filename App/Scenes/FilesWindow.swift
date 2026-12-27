@@ -46,11 +46,16 @@ struct DeviceHome:View {
     }
     .frame(minWidth:790,minHeight:510)
     .toolbar {
-      ToolbarItemGroup(placement:.primaryAction) {
-        Button {sessions.showHome()} label:{Label("设备首页",systemImage:"house")}.help(keys.label(.dashboard))
-        Button {openWindow(id:WindowID.pairing)} label:{Label("添加无线设备",systemImage:"wifi")}.help("添加无线设备")
-        Button {ShortcutRouter.shared.openShortcutSettings()} label:{Label("快捷键",systemImage:"keyboard")}.help(keys.label(.shortcuts))
-        Button {openSettings()} label:{Label("设置",systemImage:"gearshape")}.help("设置")
+      ToolbarItem(placement:.primaryAction) {
+        Menu {
+          Button { openWindow(id: WindowID.pairing) } label: { Label("添加无线设备…", systemImage: "wifi") }
+          Button { ShortcutRouter.shared.openShortcutSettings() } label: { Label("快捷键设置…", systemImage: "keyboard") }
+          Divider()
+          Button { openSettings() } label: { Label("偏好设置…", systemImage: "gearshape") }
+        } label: {
+          Label("更多", systemImage: "ellipsis.circle")
+        }
+        .help("无线连接、快捷键与设置")
       }
     }
     .background(ShortcutWindowHook {ShortcutRouter.shared.homeWindow=$0})
@@ -111,6 +116,8 @@ struct FilesView: View {
   @State private var selection: Set<String> = []
   @State private var sortOrder = [KeyPathComparator(\SyncEntry.name)]
   @State private var fileSearch=""
+  @State private var showHidden = false
+  @AppStorage("files.viewMode") private var viewMode = "list"
   @State private var tableEntries=[SyncEntry]()
   @State private var displayedRevision = -1
   @State private var filtering = false
@@ -225,80 +232,307 @@ struct FilesView: View {
   }
 
   private var dashboard:some View {
-    let device=viewModel.device
-    let live=sessions.active(for:device.phoneID)
-    let working=sessions.busy.contains(device.phoneID)
-    return VStack(alignment:.leading,spacing:22) {
-      HStack(spacing:16) {
-        Image(systemName:"iphone.gen3").font(.system(size:44)).foregroundStyle(.blue)
-        VStack(alignment:.leading,spacing:6) {
-          Text(device.displayTitle).font(.title.bold()).lineLimit(1)
-          HStack(spacing:7) {
-            Circle().fill(.green).frame(width:8,height:8)
-            Text(device.linkName+" 已连接")
-            if let live {Text("·  "+live.linkName+" 投屏中").foregroundStyle(.secondary)}
+    let device = viewModel.device
+    let live = sessions.active(for: device.phoneID)
+    let working = sessions.busy.contains(device.phoneID)
+    let streamSample = live.flatMap { sessions.sample(for: $0.id) }
+    let gridColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        // Modern Hero Device Card
+        VStack(alignment: .leading, spacing: 18) {
+          HStack(spacing: 16) {
+            ZStack {
+              RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(
+                  LinearGradient(
+                    colors: [Color(red: 0.09, green: 0.14, blue: 0.25), Color(red: 0.16, green: 0.22, blue: 0.39)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                  )
+                )
+              Circle()
+                .fill(Color(red: 0.18, green: 0.85, blue: 0.72).opacity(0.22))
+                .blur(radius: 12)
+                .frame(width: 44, height: 44)
+              Image(systemName: "iphone.gen3")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(
+                  LinearGradient(
+                    colors: [Color(red: 0.32, green: 0.90, blue: 0.56), Color(red: 0.16, green: 0.84, blue: 0.96)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                  )
+                )
+            }
+            .frame(width: 64, height: 64)
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
+            .shadow(color: Color(red: 0.13, green: 0.75, blue: 0.78).opacity(0.22), radius: 12, y: 4)
+
+            VStack(alignment: .leading, spacing: 7) {
+              HStack(spacing: 8) {
+                Text(device.displayTitle)
+                  .font(.system(size: 22, weight: .semibold, design: .rounded))
+                  .lineLimit(1)
+                if device.androidSDK > 0 {
+                  Text("Android API \(device.androidSDK)")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .foregroundStyle(.secondary)
+                }
+              }
+
+              HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                  Circle().fill(.green).frame(width: 7, height: 7)
+                  Text(device.linkName + " 已连接")
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(Color.green.opacity(0.13), in: Capsule())
+                .foregroundStyle(.green)
+
+                if let live {
+                  HStack(spacing: 5) {
+                    Image(systemName: "dot.radiowaves.left.and.right").font(.caption2)
+                    if let s = streamSample, s.width > 0 {
+                      Text(String(format: "%@ 投屏中 · %dx%d · %.0f FPS", live.linkName, s.width, s.height, s.fps))
+                        .monospacedDigit()
+                    } else {
+                      Text(live.linkName + " 投屏中")
+                    }
+                  }
+                  .font(.caption.weight(.medium))
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 3.5)
+                  .background(Color.accentColor.opacity(0.13), in: Capsule())
+                  .foregroundStyle(Color.accentColor)
+                }
+              }
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 8) {
+              if sessions.connected.count > 1 {
+                Menu {
+                  ForEach(sessions.connected, id: \.id) { route in
+                    Button(route.displayTitle + " · " + route.linkName) {
+                      sessions.homeRoute = route.id
+                      sessions.browser(for: route).viewModel.selectedShortcut = "home"
+                    }.disabled(route.id == device.id)
+                  }
+                } label: {
+                  Label("切换链路", systemImage: "arrow.left.arrow.right")
+                }
+                .fixedSize()
+                .disabled(viewModel.transfer != nil)
+              }
+
+              Button {
+                Task { await sessions.startMirror(for: device) }
+              } label: {
+                Label(
+                  working ? "连接中…" : live == nil ? "开始投屏" : live?.id == device.id ? "查看投屏" : "切到 " + device.linkName,
+                  systemImage: live == nil ? "play.fill" : "macwindow"
+                )
+                .fontWeight(.medium)
+                .padding(.horizontal, 6)
+              }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.large)
+              .disabled(working)
+            }
+          }
+
+          Divider().opacity(0.45)
+
+          // Quick telemetry & capabilities strip
+          HStack(spacing: 16) {
+            statPill(icon: device.transport == .usb ? "cable.connector" : "wifi", label: "传输通道", value: device.linkName)
+            Divider().frame(height: 22).opacity(0.35)
+            statPill(icon: "doc.on.clipboard", label: "剪贴板互通", value: "文字 / 图片 / 文件")
+            Divider().frame(height: 22).opacity(0.35)
+            statPill(icon: "keyboard", label: "输入控制", value: "Mac 键盘 + 触控板")
+            Spacer()
           }
         }
-        Spacer()
-        if sessions.connected.count>1 {
-          Menu("切换连接") {
-            ForEach(sessions.connected,id:\.id) { route in
-              Button(route.displayTitle+" · "+route.linkName) {
-                sessions.homeRoute=route.id
-                sessions.browser(for:route).viewModel.selectedShortcut="home"
-              }.disabled(route.id==device.id)
+        .padding(22)
+        .background(
+          ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+              .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+              .fill(
+                LinearGradient(
+                  colors: [Color.accentColor.opacity(0.06), Color.clear],
+                  startPoint: .topLeading,
+                  endPoint: .bottomTrailing
+                )
+              )
+          }
+        )
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+        .shadow(color: .black.opacity(0.05), radius: 12, y: 4)
+
+        // 2x2 Modern Bento Feature Grid
+        LazyVGrid(columns: gridColumns, spacing: 14) {
+          bentoCard(
+            title: working ? "正在连接…" : live == nil ? "屏幕镜像" : "查看投屏窗口",
+            hint: "在 Mac 上实时操控手机，支持中英文输入与 30 项快捷键",
+            icon: "rectangle.on.rectangle.angled",
+            color: .blue,
+            badge: live != nil ? "运行中" : nil
+          ) {
+            Task { await sessions.startMirror(for: device) }
+          }
+          .disabled(working)
+
+          bentoCard(
+            title: "手机相册",
+            hint: "按需加载缩略图，支持 ⌘C 直接复制原图到剪贴板",
+            icon: "photo.stack.fill",
+            color: .teal,
+            badge: "⌘C 复制"
+          ) {
+            viewModel.selectedShortcut = "album"
+          }
+
+          bentoCard(
+            title: "文件管理",
+            hint: "原生访达风格列表与网格视图，拖拽上传、⌘C 直接复制",
+            icon: "folder.fill",
+            color: .orange,
+            badge: "Finder 风格"
+          ) {
+            sessions.browser(for: device).openBrowser()
+          }
+
+          bentoCard(
+            title: device.supportsFreeform ? "桌面模式" : "手机相机",
+            hint: device.supportsFreeform ? "在 Mac 上以独立窗口运行 Android 桌面" : "将手机镜头投屏到 Mac，支持变焦与闪光灯",
+            icon: device.supportsFreeform ? "macwindow.on.rectangle" : "camera.fill",
+            color: .purple,
+            badge: nil
+          ) {
+            Task {
+              if device.supportsFreeform {
+                await sessions.openDesktop(for: device)
+              } else {
+                await sessions.openCamera(for: device)
+              }
             }
-          }.fixedSize().disabled(viewModel.transfer != nil)
+          }
         }
       }
-      Divider()
-      VStack(spacing:12) {
-        action(working ? "正在连接…" : live == nil ? "开始投屏" : live?.id==device.id ? "查看投屏":"切换投屏到 "+device.linkName,
-               "在 Mac 上查看和操作手机","rectangle.on.rectangle",.blue) {
-          Task {await sessions.startMirror(for:device)}
-        }.disabled(working)
-        action("文件传输","浏览手机存储，上传或下载文件","folder.fill",.orange) {
-          sessions.browser(for:device).openBrowser()
-        }
-        action("手机相册","浏览照片和视频，按需导出原件","photo.stack.fill",.teal) {
-          viewModel.selectedShortcut="album"
-        }
-      }
-    }.padding(.horizontal,32).frame(maxWidth:700,maxHeight:.infinity)
+      .padding(28)
+      .frame(maxWidth: 820)
+      .frame(maxWidth: .infinity)
+    }
+    .background(Color(nsColor: .windowBackgroundColor))
   }
 
-  private func action(_ title:String,_ hint:String,_ icon:String,_ color:Color,perform:@escaping ()->Void)->some View {
-    Button(action:perform) {
-      HStack(spacing:16) {
-        Image(systemName:icon).font(.system(size:21,weight:.medium)).foregroundStyle(color)
-          .frame(width:46,height:46).background(color.opacity(0.13),in:RoundedRectangle(cornerRadius:12))
-        VStack(alignment:.leading,spacing:4) {
-          Text(title).font(.title3.weight(.semibold))
-          Text(hint).foregroundStyle(.secondary)
+  private func statPill(icon: String, label: String, value: String) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: icon)
+        .font(.callout)
+        .foregroundStyle(Color.accentColor)
+        .frame(width: 24, height: 24)
+        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+      VStack(alignment: .leading, spacing: 1) {
+        Text(label).font(.caption2).foregroundStyle(.secondary)
+        Text(value).font(.caption.weight(.medium)).foregroundStyle(.primary)
+      }
+    }
+  }
+
+  private func bentoCard(
+    title: String,
+    hint: String,
+    icon: String,
+    color: Color,
+    badge: String?,
+    perform: @escaping () -> Void
+  ) -> some View {
+    Button(action: perform) {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Image(systemName: icon)
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(color)
+            .frame(width: 42, height: 42)
+            .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+          Spacer()
+          if let badge {
+            Text(badge)
+              .font(.caption2.weight(.semibold))
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3)
+              .background(color.opacity(0.14), in: Capsule())
+              .foregroundStyle(color)
+          } else {
+            Image(systemName: "arrow.up.right")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.tertiary)
+          }
         }
-        Spacer()
-        Image(systemName:"chevron.right").foregroundStyle(.tertiary)
-      }.padding(15).contentShape(Rectangle())
-    }.buttonStyle(HomeActionStyle()).accessibilityLabel(title)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title)
+            .font(.headline)
+            .foregroundStyle(.primary)
+          Text(hint)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .padding(16)
+      .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(HomeActionStyle())
+    .accessibilityLabel(title)
   }
 
   // MARK: sidebar
 
   private var sidebar: some View {
     List(selection: Binding(get:{viewModel.selectedShortcut},set:{if let id=$0 {viewModel.selectedShortcut=id}})) {
-      Section("Device") {
-        HStack(spacing: 8) {
-          Image(systemName: "iphone.gen3")
-            .font(.title3)
-            .foregroundStyle(.tint)
-          VStack(alignment: .leading, spacing: 1) {
+      Section("设备") {
+        HStack(spacing: 10) {
+          ZStack(alignment: .bottomTrailing) {
+            Image(systemName: "iphone.gen3")
+              .font(.system(size: 20, weight: .medium))
+              .foregroundStyle(.tint)
+              .frame(width: 30, height: 30)
+              .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Circle()
+              .fill(.green)
+              .frame(width: 8, height: 8)
+              .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
+              .offset(x: 2, y: 2)
+          }
+          VStack(alignment: .leading, spacing: 2) {
             Text(viewModel.device.displayTitle)
-              .font(.callout.weight(.medium))
+              .font(.callout.weight(.semibold))
               .lineLimit(1)
-            Text(viewModel.device.id.contains("._adb") || viewModel.device.id.contains(":") ? "Wi-Fi" : viewModel.device.transport.rawValue.uppercased())
-              .font(.caption2.monospaced())
+            Text(viewModel.device.linkName)
+              .font(.caption2.weight(.medium))
               .foregroundStyle(.secondary)
           }
+          Spacer(minLength: 4)
+          Button {
+            Task { await sessions.startMirror(for: viewModel.device) }
+          } label: {
+            Image(systemName: sessions.active(for: viewModel.device.phoneID) != nil ? "macwindow" : "play.fill")
+              .font(.caption)
+          }
+          .buttonStyle(.borderless)
+          .help("投屏")
         }
         .padding(.vertical, 4)
       }
@@ -324,25 +558,30 @@ struct FilesView: View {
 
   private var detail: some View {
     VStack(spacing: 0) {
+      if viewMode == "grid" {
+        finderGrid
+      } else {
+        table
+      }
+      Divider().opacity(0.3)
       pathBar
-      Divider().opacity(0.3)
-      table
-      Divider().opacity(0.3)
+      Divider().opacity(0.25)
       statusBar
     }
-    .background(.background)
+    .background(Color(nsColor: .textBackgroundColor))
     .searchable(text:$fileSearch,placement:.toolbar,prompt:"搜索当前文件夹")
     .onChange(of:fileSearch) {selection.removeAll()}
-    .task(id:Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch)) {
+    .task(id:Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden)) {
       let snapshot=viewModel.entries
-      let request=Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch)
+      let request=Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden)
       filtering=true
       if !request.query.isEmpty {
         do {try await Task.sleep(for:.milliseconds(100))} catch {return}
       }
       let job=Task.detached(priority:.userInitiated) {
+        let visible = request.showHidden ? snapshot : snapshot.filter { !$0.name.hasPrefix(".") }
         let term=request.query.trimmingCharacters(in:.whitespacesAndNewlines)
-        let match=term.isEmpty ? snapshot:snapshot.filter{$0.name.localizedStandardContains(term)}
+        let match=term.isEmpty ? visible:visible.filter{$0.name.localizedStandardContains(term)}
         if Task.isCancelled {return [SyncEntry]()}
         let dirs=match.filter(\.isDirectory).sorted(using:request.order)
         let files=match.filter{!$0.isDirectory}.sorted(using:request.order)
@@ -360,31 +599,17 @@ struct FilesView: View {
           Image(systemName: "chevron.up")
         }
         .disabled(viewModel.currentPath == "/" || viewModel.isLoading)
-        .help("Up one directory")
+        .help("返回上一级")
       }
       ToolbarItem(placement: .primaryAction) {
-        Button { Task { await viewModel.load() } } label: {
-          Image(systemName: "arrow.clockwise")
+        Picker("视图方式", selection: $viewMode) {
+          Image(systemName: "list.bullet").tag("list")
+          Image(systemName: "square.grid.2x2").tag("grid")
         }
-        .disabled(viewModel.isLoading)
-        .help("Reload")
-      }
-      ToolbarItem(placement: .primaryAction) {
-        Button {
-          Task {
-            await viewModel.makeDirectory()
-            // Find the just-created folder, jump into rename mode on it.
-            if let created = viewModel.entries.first(where: { $0.name.hasPrefix("untitled folder") }) {
-              renameTarget = created
-              renameText = created.name
-            }
-          }
-        } label: {
-          Label("New Folder", systemImage: "folder.badge.plus")
-        }
-        .disabled(viewModel.isLoading)
-        .disabled(viewModel.transfer != nil)
-        .help("New Folder")
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 68)
+        .help("切换列表 / 图标视图")
       }
       ToolbarItem(placement: .primaryAction) {
         Button {
@@ -396,29 +621,50 @@ struct FilesView: View {
           let path=viewModel.currentPath
           Task { await viewModel.upload(localURLs:panel.urls,to:path) }
         } label: {
-          Label("上传到手机", systemImage: "arrow.up.circle")
+          Label("上传", systemImage: "arrow.up.circle")
         }
         .disabled(viewModel.isLoading || viewModel.transfer != nil)
+        .help("上传文件或文件夹到手机")
       }
       ToolbarItem(placement: .primaryAction) {
         Button {
-          let chosen = viewModel.entries.filter { selection.contains($0.name) }
-          Task { await viewModel.download(chosen) }
+          Task {
+            await viewModel.makeDirectory()
+            if let created = viewModel.entries.first(where: { $0.name.hasPrefix("untitled folder") }) {
+              renameTarget = created
+              renameText = created.name
+            }
+          }
         } label: {
-          Label("下载到 Mac", systemImage: "arrow.down.circle")
+          Label("新建文件夹", systemImage: "folder.badge.plus")
         }
-        .disabled(selection.isEmpty || viewModel.transfer != nil)
-        .help("下载到 Mac，同名文件保留两份")
+        .disabled(viewModel.isLoading || viewModel.transfer != nil)
+        .help("新建文件夹")
       }
-      ToolbarItem(placement:.primaryAction) {
-        Button {
-          let folder=viewModel.localDownloadRoot
-          do {
-            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-            NSWorkspace.shared.open(folder)
-          } catch {viewModel.lastError=error.localizedDescription}
-        } label: {Label("打开下载目录",systemImage:"folder")}
-        .help("在访达中打开下载目录")
+      ToolbarItem(placement: .primaryAction) {
+        Menu {
+          Button { Task { await viewModel.load() } } label: {
+            Label("刷新目录", systemImage: "arrow.clockwise")
+          }
+          .disabled(viewModel.isLoading)
+          Toggle(isOn: $showHidden) {
+            Label("显示隐藏文件", systemImage: "eye")
+          }
+          .keyboardShortcut(".", modifiers: [.command, .shift])
+          Divider()
+          Button {
+            let folder=viewModel.localDownloadRoot
+            do {
+              try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+              NSWorkspace.shared.open(folder)
+            } catch {viewModel.lastError=error.localizedDescription}
+          } label: {
+            Label("打开下载目录", systemImage: "folder")
+          }
+        } label: {
+          Label("文件选项", systemImage: "slider.horizontal.3")
+        }
+        .help("刷新、隐藏文件与下载目录")
       }
     }
   }
@@ -462,59 +708,59 @@ struct FilesView: View {
     let revision:Int
     let order:[KeyPathComparator<SyncEntry>]
     let query:String
+    let showHidden:Bool
   }
 
   private var table: some View {
     ZStack {
       Table(displayedRevision==viewModel.listRevision ? tableEntries : [], selection: $selection, sortOrder: $sortOrder) {
-        TableColumn("Name", value: \.name) { entry in
-          HStack(spacing: 10) {
-            FileIcon(entry: entry).frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 1) {
-              Text(entry.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-              if !entry.isDirectory {
-                Text(formatBytes(entry.size))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-              }
-            }
+        TableColumn("名称", value: \.name) { entry in
+          HStack(spacing: 9) {
+            FileIcon(entry: entry).frame(width: 20, height: 20)
+            Text(entry.name)
+              .lineLimit(1)
+              .truncationMode(.middle)
           }
-          .padding(.vertical, 4)
+          .padding(.vertical, 2)
         }
+        .width(min: 220, ideal: 380)
 
-        TableColumn("Size", value: \.size) { entry in
+        TableColumn("大小", value: \.size) { entry in
           Text(entry.isDirectory ? "—" : formatBytes(entry.size))
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
         }
-        .width(min: 80, ideal: 100)
+        .width(min: 72, ideal: 88, max: 110)
 
-        TableColumn("Modified", value: \.mtime) { entry in
+        TableColumn("修改时间", value: \.mtime) { entry in
           Text(Date(timeIntervalSince1970: TimeInterval(entry.mtime))
                 .formatted(.relative(presentation: .named)))
             .font(.callout)
             .foregroundStyle(.secondary)
         }
-        .width(min: 120, ideal: 160)
+        .width(min: 90, ideal: 115, max: 140)
       }
+      .tableStyle(.inset(alternatesRowBackgrounds: true))
       .disabled(filtering && !fileSearch.isEmpty)
       .contextMenu(forSelectionType: String.self) { items in
         if items.count == 1, let name = items.first,
            let entry = viewModel.entries.first(where: { $0.name == name }) {
-          Button("Rename…") {
+          Button("重命名…") {
             renameTarget = entry
             renameText = entry.name
           }.disabled(viewModel.transfer != nil)
           Divider()
         }
-        Button("Download") {
+        Button("复制到剪贴板") {
+          let chosen = viewModel.entries.filter { items.contains($0.name) }
+          Task { await viewModel.copyToClipboard(chosen) }
+        }.disabled(viewModel.transfer != nil)
+        Button("下载到 Mac") {
           let chosen = viewModel.entries.filter { items.contains($0.name) }
           Task { await viewModel.download(chosen) }
         }.disabled(viewModel.transfer != nil)
         Divider()
-        Button("Delete", role: .destructive) {
+        Button("删除", role: .destructive) {
           pendingDeletion=viewModel.entries.filter { items.contains($0.name) }
           deletionPath=viewModel.currentPath
           confirmDeletion = !pendingDeletion.isEmpty
@@ -545,6 +791,76 @@ struct FilesView: View {
     }
   }
 
+  private var finderGrid: some View {
+    ZStack {
+      ScrollView {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 102, maximum: 120), spacing: 14)], spacing: 18) {
+          ForEach(displayedRevision == viewModel.listRevision ? tableEntries : []) { entry in
+            let isSelected = selection.contains(entry.name)
+            VStack(spacing: 6) {
+              FileIcon(entry: entry)
+                .frame(width: 54, height: 54)
+                .padding(6)
+                .background(
+                  isSelected ? Color.accentColor.opacity(0.14) : Color.clear,
+                  in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+              Text(entry.name)
+                .font(.caption)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .truncationMode(.middle)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .background(isSelected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .frame(width: 102, alignment: .top)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+              Task {
+                if entry.isDirectory { await viewModel.enter(entry) }
+                else if viewModel.transfer == nil { await viewModel.download([entry]) }
+              }
+            }
+            .onTapGesture(count: 1) {
+              if NSEvent.modifierFlags.contains(.command) {
+                if isSelected { selection.remove(entry.name) } else { selection.insert(entry.name) }
+              } else {
+                selection = [entry.name]
+              }
+            }
+            .contextMenu {
+              Button("重命名…") { renameTarget = entry; renameText = entry.name }.disabled(viewModel.transfer != nil)
+              Divider()
+              Button("复制到剪贴板") { Task { await viewModel.copyToClipboard([entry]) } }.disabled(viewModel.transfer != nil)
+              Button("下载到 Mac") { Task { await viewModel.download([entry]) } }.disabled(viewModel.transfer != nil)
+              Divider()
+              Button("删除", role: .destructive) {
+                pendingDeletion = [entry]
+                deletionPath = viewModel.currentPath
+                confirmDeletion = true
+              }.disabled(viewModel.transfer != nil)
+            }
+          }
+        }
+        .padding(18)
+      }
+      .onTapGesture { selection.removeAll() }
+
+      if viewModel.isLoading || (filtering && displayedRevision != viewModel.listRevision) {
+        VStack(spacing: 8) {
+          ProgressView().controlSize(.regular)
+          Text("正在加载…").font(.callout).foregroundStyle(.secondary)
+        }
+      } else if !fileSearch.isEmpty && tableEntries.isEmpty && !filtering {
+        ContentUnavailableView("没有匹配的文件", systemImage: "magnifyingglass", description: Text("请更换关键词或切换文件夹。"))
+      } else if viewModel.entries.isEmpty {
+        ContentUnavailableView("空文件夹", systemImage: "tray", description: Text("拖拽文件到此处即可上传。"))
+      }
+    }
+  }
+
   // MARK: status / transfer panel
 
   @ViewBuilder
@@ -568,16 +884,11 @@ struct FilesView: View {
             .foregroundStyle(result.hasPrefix("已取消") ? Color.secondary:Color.green)
           Text(result).lineLimit(1).truncationMode(.middle).help(result)
         } else {
-          if viewModel.entries.count == 1 {
-            Text("1 item")
-              .foregroundStyle(.secondary)
-          } else {
-            Text(LocalizedStringKey("\(viewModel.entries.count) items"))
-              .foregroundStyle(.secondary)
-          }
+          Text("\(tableEntries.count) 个项目")
+            .foregroundStyle(.secondary)
           if !selection.isEmpty {
             Text("·").foregroundStyle(.tertiary)
-            Text(LocalizedStringKey("\(selection.count) selected")).foregroundStyle(.secondary)
+            Text("已选 \(selection.count) 项").foregroundStyle(.primary).fontWeight(.medium)
           }
         }
       }
@@ -585,7 +896,39 @@ struct FilesView: View {
 
       Spacer()
 
-      if !viewModel.revealURLs.isEmpty {
+      if !selection.isEmpty && viewModel.transfer == nil {
+        HStack(spacing: 6) {
+          Button {
+            let chosen = viewModel.entries.filter { selection.contains($0.name) }
+            Task { await viewModel.copyToClipboard(chosen) }
+          } label: {
+            Label("复制", systemImage: "doc.on.doc")
+          }
+          .keyboardShortcut("c", modifiers: .command)
+          .controlSize(.small)
+          .buttonStyle(.bordered)
+
+          Button {
+            let chosen = viewModel.entries.filter { selection.contains($0.name) }
+            Task { await viewModel.download(chosen) }
+          } label: {
+            Label("下载到 Mac", systemImage: "arrow.down.circle")
+          }
+          .controlSize(.small)
+          .buttonStyle(.borderedProminent)
+
+          Button(role: .destructive) {
+            pendingDeletion = viewModel.entries.filter { selection.contains($0.name) }
+            deletionPath = viewModel.currentPath
+            confirmDeletion = !pendingDeletion.isEmpty
+          } label: {
+            Image(systemName: "trash")
+          }
+          .controlSize(.small)
+          .buttonStyle(.bordered)
+          .help("删除所选项目")
+        }
+      } else if !viewModel.revealURLs.isEmpty {
         Button("在访达中显示") {NSWorkspace.shared.activateFileViewerSelecting(viewModel.revealURLs)}
           .controlSize(.small)
       }
@@ -811,8 +1154,21 @@ private struct HomeActionStyle:ButtonStyle {
   @State private var over=false
   func makeBody(configuration:Configuration)->some View {
     configuration.label
-      .background(Color.primary.opacity(configuration.isPressed ? 0.12 : over ? 0.085 : 0.04),in:RoundedRectangle(cornerRadius:16))
-      .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Color.primary.opacity(0.08)))
-      .onHover {over=$0}
+      .background(
+        Color(nsColor: .controlBackgroundColor)
+          .opacity(configuration.isPressed ? 0.85 : 1),
+        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 15, style: .continuous)
+          .strokeBorder(
+            over ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
+            lineWidth: over ? 1.25 : 1
+          )
+      )
+      .shadow(color: .black.opacity(over ? 0.08 : 0.03), radius: over ? 8 : 4, y: over ? 3 : 1)
+      .scaleEffect(configuration.isPressed ? 0.99 : 1)
+      .animation(.easeOut(duration: 0.14), value: over)
+      .onHover { over = $0 }
   }
 }

@@ -139,6 +139,8 @@ struct PhoneAlbum:View {
   @State private var anchor:String?
   @State private var batch:AlbumBatch?
   @State private var choosingFolder=false
+  @State private var copyingToClipboard=false
+  @State private var copyFeedback:String?
 
   init(serial:String) { _model=StateObject(wrappedValue:Gallery(serial:serial)) }
 
@@ -165,6 +167,45 @@ struct PhoneAlbum:View {
   }
   private func exportSelection() {
     exportItems(marked.values.sorted { a,b in a.modified == b.modified ? a.id < b.id : a.modified > b.modified })
+  }
+  private func copySelectionToClipboard() {
+    let items = marked.values.sorted { a,b in a.modified == b.modified ? a.id < b.id : a.modified > b.modified }
+    copyItemsToClipboard(items)
+  }
+  private func copyItemsToClipboard(_ items: [AlbumItem]) {
+    guard !items.isEmpty, !copyingToClipboard else { return }
+    copyingToClipboard = true
+    copyFeedback = "正在拉取 \(items.count) 项到剪贴板…"
+    let service = model.service
+    Task {
+      defer { copyingToClipboard = false }
+      do {
+        let dir = try ClipboardFileBridge.makeBatchDirectory()
+        var urls: [URL] = []
+        var usedNames = Set<String>()
+        for item in items {
+          var filename = item.name
+          if !usedNames.insert(filename).inserted {
+            let ext = (filename as NSString).pathExtension
+            let base = (filename as NSString).deletingPathExtension
+            var idx = 2
+            repeat {
+              filename = ext.isEmpty ? "\(base) \(idx)" : "\(base) \(idx).\(ext)"
+              idx += 1
+            } while !usedNames.insert(filename).inserted
+          }
+          let dest = dir.appendingPathComponent(filename)
+          try await service.original(item, into: dest) { _, _ in }
+          urls.append(dest)
+        }
+        ClipboardFileBridge.copyURLsToPasteboard(urls)
+        copyFeedback = "已复制 \(urls.count) 项到剪贴板，可直接 ⌘V 粘贴"
+        try? await Task.sleep(for: .seconds(3))
+        if copyFeedback?.hasPrefix("已复制") == true { copyFeedback = nil }
+      } catch {
+        copyFeedback = "复制失败：\(error.localizedDescription)"
+      }
+    }
   }
   private func exportItems(_ items:[AlbumItem]) {
     guard !items.isEmpty, !choosingFolder, batch == nil, selected == nil else { return }
@@ -198,15 +239,19 @@ struct PhoneAlbum:View {
           .disabled(model.indexing || !marked.isEmpty).help(marked.isEmpty ? "刷新相册":"请先完成多选")
       }
       HStack(spacing:10) {
-        HStack(spacing:5) {
-          Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+        HStack(spacing:6) {
+          Image(systemName:"magnifyingglass").foregroundStyle(.secondary).font(.callout)
           TextField("按文件名搜索",text:$search).textFieldStyle(.plain)
           if !search.isEmpty {
             Button {search=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
               .buttonStyle(.plain).accessibilityLabel("清除搜索")
           }
-        }.padding(6).background(.quaternary,in:RoundedRectangle(cornerRadius:7))
-          .frame(minWidth:110,maxWidth:260)
+        }
+        .padding(.horizontal,10)
+        .padding(.vertical,6)
+        .background(Color(nsColor:.controlBackgroundColor),in:Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10)))
+        .frame(minWidth:150,maxWidth:280)
         Spacer(minLength:0)
         if selecting {
           Button(pageMarked ? "取消本页":"全选本页") {
@@ -236,6 +281,12 @@ struct PhoneAlbum:View {
         Button("清空") { marked.removeAll();anchor=nil }.buttonStyle(.link)
       } else { Text("可跨页选择，按住 ⇧ 连选").foregroundStyle(.secondary) }
       Spacer()
+      if let copyFeedback {
+        Text(copyFeedback).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Button(action:copySelectionToClipboard) {
+        Label("复制到剪贴板",systemImage:"doc.on.doc")
+      }.buttonStyle(.bordered).disabled(marked.isEmpty || copyingToClipboard)
       Button(action:exportSelection) {
         Label("导出到 Mac…",systemImage:"square.and.arrow.down")
       }.buttonStyle(.borderedProminent).disabled(marked.isEmpty || choosingFolder)
@@ -255,10 +306,12 @@ struct PhoneAlbum:View {
               Label("打开原件",systemImage:item.video ? "film":"photo").font(.caption)
             } else { ProgressView().controlSize(.small) }
           }
-          .clipShape(RoundedRectangle(cornerRadius:9))
+          .clipShape(RoundedRectangle(cornerRadius:11,style:.continuous))
           .overlay {
-            if checked {RoundedRectangle(cornerRadius:9).strokeBorder(Color.accentColor,lineWidth:3)}
+            RoundedRectangle(cornerRadius:11,style:.continuous)
+              .strokeBorder(checked ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: checked ? 2.5 : 1)
           }
+          .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
           .overlay(alignment:.topTrailing) {
             if selecting {
               Image(systemName:checked ? "checkmark.circle.fill":"circle")
@@ -277,6 +330,7 @@ struct PhoneAlbum:View {
       .help((selecting ? (checked ? "取消选择":"选择") : "打开原件，右键可直接导出")+" · "+item.formattedSize)
       .contextMenu {
         if !selecting {
+          Button("复制到剪贴板",systemImage:"doc.on.doc") {copyItemsToClipboard([item])}
           Button("直接导出到 Mac…",systemImage:"square.and.arrow.down") {exportItems([item])}
         }
       }

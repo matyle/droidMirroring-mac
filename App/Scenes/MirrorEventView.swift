@@ -81,13 +81,24 @@ final class MirrorEventView: NSView, NSTextInputClient {
     super.viewDidMoveToWindow()
     window?.makeFirstResponder(self)
     if let blurToken { NotificationCenter.default.removeObserver(blurToken); self.blurToken=nil }
+    if let focusToken { NotificationCenter.default.removeObserver(focusToken); self.focusToken=nil }
     guard let window else { return }
     blurToken=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:window,queue:.main){ [weak self] _ in
       MainActor.assumeIsolated { self?.onInterruptSearch?();self?.endPad();self?.cancelThreeFinger();self?.cancelKeyboardScroll();self?.uhidKeyboard?.releaseAll();self?.deliveredKeys.removeAll();self?.keysInMacInputMethod.removeAll() }
     }
+    focusToken=NotificationCenter.default.addObserver(forName:NSWindow.didBecomeKeyNotification,object:window,queue:.main){ [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let win = self.window else { return }
+        if !(win.firstResponder is NSTextView) && !(win.firstResponder is NSTextField) && win.firstResponder !== self {
+          win.makeFirstResponder(self)
+        }
+      }
+    }
   }
 
+  private var focusToken: NSObjectProtocol?
   deinit {
+    if let focusToken { NotificationCenter.default.removeObserver(focusToken) }
     if let blurToken {NotificationCenter.default.removeObserver(blurToken)}
   }
 
@@ -111,7 +122,10 @@ final class MirrorEventView: NSView, NSTextInputClient {
 
   // A drag ends exactly where the mouse is released; Android derives any fling from the
   // real moves that preceded it.
-  override func mouseDown(with e: NSEvent) { cancelKeyboardScroll();cancelThreeFinger();endPad();onDirectInput?();lastClickPoint = convert(e.locationInWindow, from: nil); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e) }
+  override func mouseDown(with e: NSEvent) {
+    if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    cancelKeyboardScroll();cancelThreeFinger();endPad();onDirectInput?();lastClickPoint = convert(e.locationInWindow, from: nil); if routeToUHID(buttonDown: e) { return }; if wakeIfAsleep?() == true { leftClickWokeDevice = true; return }; currentButtons.insert(.primary); sendTouch(.down, event: e)
+  }
   override func mouseDragged(with e: NSEvent) { if routeToUHID(motion: e) { return }; if leftClickWokeDevice { return }; sendTouch(.move, event: e) }
   override func mouseUp(with e: NSEvent) {
     if routeToUHID(buttonUp: e) { return }
@@ -726,7 +740,9 @@ final class MirrorEventView: NSView, NSTextInputClient {
   private var keysInMacInputMethod: Set<UInt16> = []
   private var deliveredKeys=Set<UInt16>()
   private var acceptingKeys:Bool {
-    NSApp.isActive && window?.isKeyWindow==true && window?.firstResponder===self && window?.attachedSheet==nil
+    guard NSApp.isActive, let win = window, win.isKeyWindow, win.attachedSheet == nil else { return false }
+    if win.firstResponder is NSTextView || win.firstResponder is NSTextField { return false }
+    return true
   }
   private var lastClickPoint: NSPoint?
 

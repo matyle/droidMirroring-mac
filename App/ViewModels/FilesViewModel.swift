@@ -274,6 +274,48 @@ final class FilesViewModel: ObservableObject {
     await runTransfer(.download, path:currentPath, selection:entries, sources:[])
   }
 
+  func copyToClipboard(_ entries:[SyncEntry]) async {
+    let files = entries.filter { !$0.isDirectory }
+    guard !files.isEmpty else {
+      lastError = "暂仅支持复制文件到剪贴板"
+      return
+    }
+    guard transfer == nil else {
+      lastError = "当前传输尚未结束，未添加新任务"
+      return
+    }
+    let meter = FileTransferMeter()
+    transfer = TransferState(kind: .download, meter: meter)
+    lastError = nil
+    transferResult = nil
+    defer { transfer = nil; transferConnection = nil }
+    do {
+      let dir = try ClipboardFileBridge.makeBatchDirectory()
+      let conn = try await adb.openSyncTransport(serial: device.id)
+      transferConnection = conn
+      defer { Task { await conn.close() } }
+      let session = SyncSession(connection: conn)
+      let totalBytes = files.reduce(UInt64(0)) { $0 &+ UInt64($1.size) }
+      meter.prepare(count: files.count, total: totalBytes)
+      var urls: [URL] = []
+      for entry in files {
+        try Task.checkCancellation()
+        let remote = joinRemote(currentPath, entry.name)
+        let dest = dir.appendingPathComponent(entry.name)
+        try await session.recv(remote, into: dest, total: UInt64(entry.size), progress: meter.begin(entry.name))
+        urls.append(dest)
+      }
+      try? await session.quit()
+      ClipboardFileBridge.copyURLsToPasteboard(urls)
+      transferResult = "已复制 \(urls.count) 个文件到剪贴板，可直接 ⌘V 粘贴"
+      revealURLs = urls
+    } catch is CancellationError {
+      transferResult = "已取消复制"
+    } catch {
+      lastError = "复制失败：\(error.localizedDescription)"
+    }
+  }
+
   func upload(localURLs:[URL], to path:String?=nil) async {
     guard !localURLs.isEmpty else {return}
     await runTransfer(.upload,path:path ?? currentPath,selection:[],sources:localURLs)

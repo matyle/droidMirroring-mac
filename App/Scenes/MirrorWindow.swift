@@ -440,11 +440,32 @@ final class MirrorWindowController: NSWindowController {
     case .quickSettings:openControlCenter()
     case .search:requestAppSearch()
     case .paste:
-      guard let text=NSPasteboard.general.string(forType:.string),!text.isEmpty else {
-        showToast("Mac 剪贴板中没有文字");return
+      let pb = NSPasteboard.general
+      if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+        showToast("正在发送 \(urls.count) 个文件到手机…")
+        handleDroppedFiles(urls)
+        return
       }
-      guard text.utf8.count<=65536 else {showToast("文字过长，请分段粘贴");return}
-      controlQueue?.yield(.setClipboard(text:text,paste:true))
+      if let text = pb.string(forType: .string), !text.isEmpty {
+        guard text.utf8.count <= 65536 else { showToast("文字过长，请分段粘贴"); return }
+        controlQueue?.yield(.setClipboard(text: text, paste: true))
+        return
+      }
+      if let image = NSImage(pasteboard: pb),
+         let tiff = image.tiffRepresentation,
+         let rep = NSBitmapImageRep(data: tiff),
+         let png = rep.representation(using: .png, properties: [:]) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DroidMirroringPaste", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("Screenshot-\(Int(Date().timeIntervalSince1970)).png")
+        do {
+          try png.write(to: file, options: .atomic)
+          showToast("正在发送剪贴板图片到手机…")
+          handleDroppedFiles([file])
+          return
+        } catch {}
+      }
+      showToast("Mac 剪贴板中没有可粘贴的文字、图片或文件")
     case .scrollUp,.scrollDown,.swipeLeft,.swipeRight:eventView.browse(action)
     case .notifications:expandNotifications()
     case .collapse:resetNavigation();controlQueue?.yield(.collapsePanels())
@@ -849,9 +870,15 @@ final class MirrorWindowController: NSWindowController {
   // Read-only. System sleep and manually blanking the panel are independent.
   private func startScreenStatePoller() {
     screenStatePoller?.invalidate()
-    screenStatePoller=Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
+    let isWifi = (deviceSerial?.contains(":") == true) || (deviceSerial?.contains("._adb") == true)
+    let interval: TimeInterval = isWifi ? 10 : 3
+    screenStatePoller=Timer.scheduledTimer(withTimeInterval:interval,repeats:true) { [weak self] _ in
       Task { @MainActor in
         guard let self, let serial=self.deviceSerial else {return}
+        // On Wi-Fi, skip heavy `dumpsys power` shells while video frames are actively flowing.
+        if isWifi && !self.isDeviceAsleep && self.session.meter.snapshot().videoInputFPS >= 1 {
+          return
+        }
         let start=Date()
         if let asleep=await self.queryDeviceAsleep(serial:serial),start>self.lastWakeRequest {
           self.isDeviceAsleep=asleep

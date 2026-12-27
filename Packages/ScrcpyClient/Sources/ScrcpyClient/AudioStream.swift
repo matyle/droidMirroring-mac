@@ -67,6 +67,8 @@ public struct AudioFrame: Sendable {
 public actor AudioStream {
   private let conn: NWConnection
   private var codecRead = false
+  private var buffer = Data()
+  private var cursor = 0
 
   public init(connection: NWConnection) {
     self.conn = connection
@@ -93,8 +95,12 @@ public actor AudioStream {
 
   public func nextFrame() async throws -> AudioFrame {
     let header = try await readExact(12)
-    let pts64 = header.subdata(in: 0..<8).withUnsafeBytes { $0.load(as: UInt64.self) }.bigEndian
-    let size = header.subdata(in: 8..<12).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
+    let (pts64, size): (UInt64, UInt32) = header.withUnsafeBytes { raw in
+      (
+        raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self).bigEndian,
+        raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self).bigEndian
+      )
+    }
 
     let isConfig = (pts64 & AudioFrame.configFlag) != 0
     let isKey = (pts64 & AudioFrame.keyFrameFlag) != 0
@@ -109,12 +115,20 @@ public actor AudioStream {
   }
 
   private func readExact(_ count: Int) async throws -> Data {
-    var acc = Data()
-    acc.reserveCapacity(count)
-    while acc.count < count {
-      let want = count - acc.count
+    guard count > 0 else { return Data() }
+    while buffer.count - cursor < count {
+      if cursor > 0 {
+        if cursor == buffer.count {
+          buffer.removeAll(keepingCapacity: true)
+          cursor = 0
+        } else if cursor >= 16384 {
+          buffer.removeFirst(cursor)
+          cursor = 0
+        }
+      }
+      let needed = count - (buffer.count - cursor)
       let chunk: Data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-        conn.receive(minimumIncompleteLength: 1, maximumLength: want) { data, _, isComplete, error in
+        conn.receive(minimumIncompleteLength: needed, maximumLength: max(needed, 16384)) { data, _, isComplete, error in
           if let error { cont.resume(throwing: error); return }
           if let data, !data.isEmpty {
             cont.resume(returning: data); return
@@ -126,8 +140,15 @@ public actor AudioStream {
           cont.resume(returning: Data())
         }
       }
-      acc.append(chunk)
+      buffer.append(chunk)
     }
-    return acc
+    let start = buffer.startIndex + cursor
+    let slice = Data(buffer[start..<(start + count)])
+    cursor += count
+    if cursor == buffer.count {
+      buffer.removeAll(keepingCapacity: true)
+      cursor = 0
+    }
+    return slice
   }
 }

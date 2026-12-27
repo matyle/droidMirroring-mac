@@ -637,9 +637,13 @@ final class SessionCoordinator: ObservableObject {
     // Defaults match ScrcpyOptions: 4 Mbps / 30 fps / h265 — gentle on the
     // device's hardware encoder, which is the dominant heat source.
     let defaults = UserDefaults.standard
+    let isWifi = serial.contains(":") || serial.contains("._adb")
+      || connected.first(where: { $0.id == serial })?.transport == .wifi
     let configuredCodec = defaults.string(forKey: "mirror.codec")
     let codec = configuredCodec ?? (serial.hasPrefix("emulator-") ? "h264" : "h265")
-    let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? 8
+    let defaultBitrate = isWifi ? 3 : 8
+    let defaultMaxEdge = isWifi ? 1280 : 0
+    let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? defaultBitrate
     let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
     let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
     let rawSource = defaults.string(forKey: "mirror.audioSource") ?? "auto"
@@ -660,7 +664,7 @@ final class SessionCoordinator: ObservableObject {
       audioSource: resolvedSource,
       audioDup: wantsDup,
       controlEnabled: true,
-      maxSize: (defaults.object(forKey:"mirror.maxEdge") as? Int) ?? 0,
+      maxSize: (defaults.object(forKey:"mirror.maxEdge") as? Int) ?? defaultMaxEdge,
       displayId: displayId
     )
   }

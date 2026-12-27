@@ -72,7 +72,7 @@ struct StreamInfo: View {
         guard delay else {return}
         while !Task.isCancelled {
           latency=await TransportMetrics.shared.latency(serial)
-          do {try await Task.sleep(for:.seconds(3))} catch {break}
+          do {try await Task.sleep(for:.seconds(5))} catch {break}
         }
       }
     }

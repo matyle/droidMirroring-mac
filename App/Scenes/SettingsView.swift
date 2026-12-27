@@ -365,6 +365,7 @@ private struct GeneralPage: View {
   @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
   @AppStorage("mirror.autoOnConnect") private var autoMirror = false
   @ObservedObject private var wireless=WirelessLink.shared
+  @State private var copiedDiagnostics = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -390,6 +391,39 @@ private struct GeneralPage: View {
         ToggleRow(title:"视频带宽",symbol:"chart.bar",tint:Palette.blue,isOn:$rate)
         RowDivider()
         ToggleRow(title:"ADB 往返与解码延迟",symbol:"timer",tint:Palette.green,isOn:$delay)
+      }
+      SettingsCard("诊断与日志") {
+        HStack(spacing: 12) {
+          IconTile(symbol: "doc.text.magnifyingglass", color: Palette.gray)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("诊断报告").font(.system(size: 13))
+            Text("包含设备连接状态、实时流指标与近期脱敏日志，可直接复制或导出")
+              .font(.system(size: 12))
+              .foregroundStyle(Palette.secondaryText)
+          }
+          Spacer(minLength: 12)
+          Button {
+            DiagnosticsReport.copyToClipboard()
+            copiedDiagnostics = true
+            Task {
+              try? await Task.sleep(for: .seconds(2))
+              copiedDiagnostics = false
+            }
+          } label: {
+            Label(copiedDiagnostics ? "已复制" : "复制报告", systemImage: copiedDiagnostics ? "checkmark" : "doc.on.doc")
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+          Button {
+            DiagnosticsReport.exportWithSavePanel()
+          } label: {
+            Label("导出日志…", systemImage: "square.and.arrow.up")
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 56)
       }
 
     }

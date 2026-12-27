@@ -46,6 +46,8 @@ public struct VideoFrame: Sendable {
 /// Each call to `nextFrame()` reads one 12-byte header followed by `size` bytes of payload.
 public actor VideoStream {
   private let conn: NWConnection
+  private var buffer = Data()
+  private var cursor = 0
 
   public init(connection: NWConnection) {
     self.conn = connection
@@ -53,7 +55,12 @@ public actor VideoStream {
 
   public func nextFrame() async throws -> VideoFrame {
     let header = try await readExact(12)
-    let pts64 = header.subdata(in: 0..<8).withUnsafeBytes { $0.load(as: UInt64.self) }.bigEndian
+    let (pts64, size): (UInt64, UInt32) = header.withUnsafeBytes { raw in
+      (
+        raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self).bigEndian,
+        raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self).bigEndian
+      )
+    }
 
     // Session meta packet (12 bytes total, no payload):
     //   bytes 0-3 : flags (bit 31 = 1, bit 0 = isClientResize)
@@ -62,7 +69,7 @@ public actor VideoStream {
     if (pts64 & VideoFrame.sessionFlag) != 0 {
       let flags = UInt32(pts64 >> 32)
       let width = UInt32(pts64 & 0xFFFF_FFFF)
-      let height = header.subdata(in: 8..<12).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
+      let height = size
       return VideoFrame(
         pts: 0,
         isConfig: false,
@@ -73,7 +80,6 @@ public actor VideoStream {
       )
     }
 
-    let size = header.subdata(in: 8..<12).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
     let isConfig = (pts64 & VideoFrame.configFlag) != 0
     let isKey = (pts64 & VideoFrame.keyFrameFlag) != 0
     let pts = pts64 & VideoFrame.ptsMask
@@ -87,12 +93,20 @@ public actor VideoStream {
   }
 
   private func readExact(_ count: Int) async throws -> Data {
-    var acc = Data()
-    acc.reserveCapacity(count)
-    while acc.count < count {
-      let want = count - acc.count
+    guard count > 0 else { return Data() }
+    while buffer.count - cursor < count {
+      if cursor > 0 {
+        if cursor == buffer.count {
+          buffer.removeAll(keepingCapacity: true)
+        } else if cursor >= 65536 {
+          buffer.removeFirst(cursor)
+        }
+        if buffer.isEmpty { cursor = 0 }
+        else if cursor >= 65536 { cursor = 0 }
+      }
+      let needed = count - (buffer.count - cursor)
       let chunk: Data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-        conn.receive(minimumIncompleteLength: 1, maximumLength: want) { data, _, isComplete, error in
+        conn.receive(minimumIncompleteLength: needed, maximumLength: max(needed, 65536)) { data, _, isComplete, error in
           if let error { cont.resume(throwing: error); return }
           if let data, !data.isEmpty {
             cont.resume(returning: data); return
@@ -104,8 +118,15 @@ public actor VideoStream {
           cont.resume(returning: Data())
         }
       }
-      acc.append(chunk)
+      buffer.append(chunk)
     }
-    return acc
+    let start = buffer.startIndex + cursor
+    let slice = Data(buffer[start..<(start + count)])
+    cursor += count
+    if cursor == buffer.count {
+      buffer.removeAll(keepingCapacity: true)
+      cursor = 0
+    }
+    return slice
   }
 }

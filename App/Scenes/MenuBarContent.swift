@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import DeviceDiscovery
 import SharedModels
 
@@ -192,6 +193,7 @@ final class PhoneStatus:NSObject {
   private var item:NSStatusItem?
   private let panel=NSPopover()
   private var observing=false
+  private var sessionSub: AnyCancellable?
 
   func configure(monitor:DeviceMonitor,window:OpenWindowAction,settings:OpenSettingsAction) {
     panel.behavior = .transient
@@ -202,6 +204,11 @@ final class PhoneStatus:NSObject {
     panel.contentViewController=host
     if !observing {
       NotificationCenter.default.addObserver(self,selector:#selector(updateIcon),name:UserDefaults.didChangeNotification,object:UserDefaults.standard)
+      sessionSub = SessionCoordinator.shared.objectWillChange
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+          Task { @MainActor in self?.refreshGlyph() }
+        }
       observing=true
     }
     updateIcon()
@@ -213,13 +220,66 @@ final class PhoneStatus:NSObject {
       if let item {dismiss(); self.item=nil; NSStatusBar.system.removeStatusItem(item)}
       return
     }
-    guard item==nil else {return}
-    let entry=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-    item=entry
-    entry.button?.image=NSImage(systemSymbolName:"iphone",accessibilityDescription:"DroidMirroring")
-    entry.button?.toolTip="DroidMirroring · 设备首页与投屏"
-    entry.button?.target=self
-    entry.button?.action=#selector(togglePanel)
+    if item == nil {
+      let entry=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+      item=entry
+      entry.button?.toolTip="DroidMirroring · 设备首页与投屏"
+      entry.button?.target=self
+      entry.button?.action=#selector(togglePanel)
+    }
+    refreshGlyph()
+  }
+
+  private func refreshGlyph() {
+    guard let button = item?.button else { return }
+    let mirroring = SessionCoordinator.shared.hasActiveSession
+    button.image = Self.makeStatusIcon(active: mirroring)
+  }
+
+  /// Crisp 18x18 template icon matching the DroidMirroring window + Android phone silhouette.
+  private static func makeStatusIcon(active: Bool) -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+      NSColor.labelColor.setStroke()
+      NSColor.labelColor.setFill()
+
+      // Back Mac window frame (clipped cleanly where the phone overlaps)
+      let winRect = NSRect(x: 1.5, y: 4.0, width: 11.5, height: 10.5)
+      let winPath = NSBezierPath(roundedRect: winRect, xRadius: 2.2, yRadius: 2.2)
+      winPath.lineWidth = 1.35
+      winPath.stroke()
+
+      // Top window bar divider
+      let bar = NSBezierPath()
+      bar.move(to: NSPoint(x: 1.8, y: 11.8))
+      bar.line(to: NSPoint(x: 10.0, y: 11.8))
+      bar.lineWidth = 1.0
+      bar.stroke()
+
+      // Clear behind overlapping Android phone silhouette
+      let phoneOuter = NSRect(x: 9.2, y: 1.5, width: 7.4, height: 13.0)
+      NSGraphicsContext.current?.cgContext.saveGState()
+      NSGraphicsContext.current?.cgContext.setBlendMode(.clear)
+      NSBezierPath(roundedRect: phoneOuter.insetBy(dx: -0.9, dy: -0.9), xRadius: 2.4, yRadius: 2.4).fill()
+      NSGraphicsContext.current?.cgContext.restoreGState()
+
+      // Front Android phone outline
+      let phonePath = NSBezierPath(roundedRect: phoneOuter, xRadius: 1.8, yRadius: 1.8)
+      phonePath.lineWidth = 1.4
+      phonePath.stroke()
+
+      if active {
+        // Active mirroring: filled inner phone screen + subtle projection dot inside window
+        NSBezierPath(roundedRect: phoneOuter.insetBy(dx: 1.8, dy: 2.0), xRadius: 0.8, yRadius: 0.8).fill()
+        NSBezierPath(ovalIn: NSRect(x: 4.4, y: 6.4, width: 2.6, height: 2.6)).fill()
+      } else {
+        // Idle: crisp punch-hole camera dot at top center of phone
+        NSBezierPath(ovalIn: NSRect(x: 12.2, y: 12.1, width: 1.4, height: 1.4)).fill()
+      }
+      return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "DroidMirroring"
+    return image
   }
   func dismiss() {if panel.isShown {panel.performClose(nil)}}
   @objc private func togglePanel() {

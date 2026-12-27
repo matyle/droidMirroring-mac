@@ -27,6 +27,7 @@
 		<string>_adb._tcp</string>
 		<string>_adb-tls-connect._tcp</string>
 		<string>_adb-tls-pairing._tcp</string>
+		<string>_droidmirror._tcp</string>
 	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>

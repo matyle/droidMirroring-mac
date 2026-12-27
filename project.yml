@@ -15,7 +15,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.9.0"
+    MARKETING_VERSION: "1.9.1"
     CURRENT_PROJECT_VERSION: "1"
     OBJECT_VERSION: Xcode
     ENABLE_HARDENED_RUNTIME: YES
@@ -32,6 +32,7 @@ packages:
   MirrorEngine:    { path: Packages/MirrorEngine }
   FusionEngine:    { path: Packages/FusionEngine }
   DeviceDiscovery: { path: Packages/DeviceDiscovery }
+  CompanionKit:    { path: Packages/CompanionKit }
   SharedModels:    { path: Packages/SharedModels }
 
 targets:
@@ -78,6 +79,7 @@ targets:
           - _adb._tcp
           - _adb-tls-connect._tcp
           - _adb-tls-pairing._tcp
+          - _droidmirror._tcp
     entitlements:
       path: App/DroidMirroring.entitlements
       properties:
@@ -95,6 +97,7 @@ targets:
       - package: MirrorEngine
       - package: FusionEngine
       - package: DeviceDiscovery
+      - package: CompanionKit
       - target: ScreenMirroringHelper
         embed: true
         copy:
