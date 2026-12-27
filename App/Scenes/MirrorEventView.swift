@@ -103,6 +103,7 @@ final class MirrorEventView: NSView, NSTextInputClient {
           ![kVK_ANSI_Q,kVK_ANSI_W,kVK_ANSI_H,kVK_ANSI_M,kVK_ANSI_Comma,kVK_ANSI_Grave,
             kVK_Tab,kVK_Space].contains(Int(e.keyCode)),
           let keyboard=uhidKeyboard,keyboard.handleKeyDown(with:e) else {return false}
+    deliveredKeys.insert(e.keyCode)
     onInterruptSearch?()
     pendingCaptureKey=nil
     return true

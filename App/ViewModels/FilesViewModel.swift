@@ -179,7 +179,9 @@ final class FilesViewModel: ObservableObject {
   var localDownloadRoot: URL {
     let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
       ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-    let safeID=device.id.replacingOccurrences(of:"/",with:"_")
+    let safeID=device.id
+      .replacingOccurrences(of:"/",with:"_")
+      .replacingOccurrences(of:":",with:"_")
     let directory=["",".",".."].contains(safeID) ? "Phone" : safeID
     return downloads.appendingPathComponent("DroidMirroring").appendingPathComponent(directory)
   }
@@ -464,7 +466,8 @@ final class FilesViewModel: ObservableObject {
     } catch {
       // This UUID directory was created exclusively above. Never touch a
       // user-visible destination or an existing directory on cancellation.
-      _ = try? await adb.shell("rm -rf \(TransferPaths.quote(stage))",serial:device.id)
+      let adb = self.adb, serial = self.device.id
+      Task.detached { _ = try? await adb.shell("rm -rf \(TransferPaths.quote(stage))", serial: serial) }
       throw error
     }
   }
@@ -474,13 +477,17 @@ final class FilesViewModel: ObservableObject {
   /// Create a new directory under `currentPath`. Picks a unique name if the
   /// caller didn't supply one (mirrors Finder's "untitled folder N").
   func makeDirectory(named requestedName: String? = nil) async {
-    let name = requestedName ?? uniqueFolderName()
+    let name = (requestedName ?? uniqueFolderName()).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return }
+    guard !name.contains("/"), !name.contains("\0"), name != ".", name != ".." else {
+      lastError = "Name can't contain '/'."
+      return
+    }
     let remote = joinRemote(currentPath, name)
     let escaped = remote.replacingOccurrences(of: "'", with: "'\\''")
     do {
-      let output = try await adb.shell("mkdir '\(escaped)' && echo OK || echo FAIL", serial: device.id)
-      guard output.contains("OK") else {
+      let output = try await adb.shell("mkdir '\(escaped)' && echo __DM_OK__ || echo __DM_FAIL__", serial: device.id)
+      guard output.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("__DM_OK__") else {
         lastError = "mkdir failed: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
         return
       }
@@ -520,8 +527,8 @@ final class FilesViewModel: ObservableObject {
     let src = source.replacingOccurrences(of: "'", with: "'\\''")
     let dst = destination.replacingOccurrences(of: "'", with: "'\\''")
     do {
-      let output = try await adb.shell("test ! -e '\(dst)' && test ! -L '\(dst)' && mv -n '\(src)' '\(dst)' && test ! -e '\(src)' && echo OK || echo FAIL", serial: device.id)
-      guard output.contains("OK") else {
+      let output = try await adb.shell("test ! -e '\(dst)' && test ! -L '\(dst)' && mv -n '\(src)' '\(dst)' && test ! -e '\(src)' && echo __DM_OK__ || echo __DM_FAIL__", serial: device.id)
+      guard output.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("__DM_OK__") else {
         lastError = "无法改名，请检查名称是否已被占用。"
         return
       }

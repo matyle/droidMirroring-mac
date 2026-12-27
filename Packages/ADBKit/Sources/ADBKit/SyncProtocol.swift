@@ -113,9 +113,9 @@ struct SyncDirectoryReader {
         let reason=String(decoding:pending[(offset+8)..<(offset+8+count)],as:UTF8.self)
         throw DroidMirroringError.adbProtocol("sync FAIL: "+reason)
       }
+      guard id==0x454e4f44 || id==0x544e4544 else {throw DroidMirroringError.adbProtocol("unexpected LIST response")} // DONE or DENT
       guard pending.count-cursor>=20 else {return false}
       if id==0x454e4f44 {return true} // DONE
-      guard id==0x544e4544 else {throw DroidMirroringError.adbProtocol("unexpected LIST response")} // DENT
       let size=Int(field(16))
       guard size>0 && size<=65536 else {throw DroidMirroringError.adbProtocol("invalid LIST name")}
       guard pending.count-cursor>=20+size else {return false}
@@ -210,13 +210,23 @@ public actor SyncSession {
     total: UInt64? = nil,
     progress: SyncProgress? = nil
   ) async throws {
-    try await sendFrame(.recv, payload: Data(remotePath.utf8))
+    try Task.checkCancellation()
     let tmp = local.deletingLastPathComponent().appendingPathComponent(".droid-\(UUID().uuidString).partial")
     guard FileManager.default.createFile(atPath:tmp.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw DroidMirroringError.fileTransfer("cannot create partial file")}
     guard let handle = try? FileHandle(forWritingTo: tmp) else {
+      try? FileManager.default.removeItem(at: tmp)
       throw DroidMirroringError.fileTransfer("cannot open \(tmp.path) for writing")
     }
     defer { try? handle.close(); try? FileManager.default.removeItem(at: tmp) }
+
+    try await sendFrame(.recv, payload: Data(remotePath.utf8))
+    var streamComplete = false
+    defer {
+      if !streamComplete {
+        closed = true
+        Task { await conn.close() }
+      }
+    }
 
     var pacer=SyncPacer(serial:progress == nil ? nil : conn.deviceSerial,download:true)
     var transferred: UInt64 = 0
@@ -234,6 +244,7 @@ public actor SyncSession {
         try await pacer.pace(transferred)
       case .done:
         _ = try await conn.readExact(4)   // DONE has 4 zero bytes (no size field)
+        streamComplete = true
         try handle.close()
         try Task.checkCancellation()
         // Legacy LIST and STAT report only 32 bits for files above 4 GiB.
@@ -245,6 +256,7 @@ public actor SyncSession {
         }
         return
       case .fail:
+        streamComplete = true
         try? handle.close()
         try? FileManager.default.removeItem(at: tmp)
         throw try await readFail()
@@ -270,13 +282,21 @@ public actor SyncSession {
     let header = "\(remotePath),\(mode)"
     try Task.checkCancellation()
 
-    guard let handle = try? FileHandle(forReadingFrom: local) else {
+    let resolved = local.resolvingSymlinksInPath()
+    guard let handle = try? FileHandle(forReadingFrom: resolved) else {
       throw DroidMirroringError.fileTransfer("cannot open \(local.path) for reading")
     }
     defer { try? handle.close() }
 
     try await sendFrame(.send, payload: Data(header.utf8))
-    let total = (try? FileManager.default.attributesOfItem(atPath: local.path)[.size] as? UInt64)
+    var streamComplete = false
+    defer {
+      if !streamComplete {
+        closed = true
+        Task { await conn.close() }
+      }
+    }
+    let total = (try? FileManager.default.attributesOfItem(atPath: resolved.path)[.size] as? UInt64)
     var pacer=SyncPacer(serial:progress == nil ? nil : conn.deviceSerial,download:false)
     var transferred: UInt64 = 0
     while true {
@@ -292,7 +312,7 @@ public actor SyncSession {
     if let total, transferred != total { throw DroidMirroringError.fileTransfer("source file changed during upload") }
 
     // DONE,<mtime>. mtime is encoded in the message's length field.
-    let attrs = (try? FileManager.default.attributesOfItem(atPath: local.path)) ?? [:]
+    let attrs = (try? FileManager.default.attributesOfItem(atPath: resolved.path)) ?? [:]
     let mtime = UInt32(clamping:Int64((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970))
     var header2 = Data(SyncCommand.done.rawValue.utf8)
     header2.appendLE(UInt32: mtime)
@@ -302,7 +322,9 @@ public actor SyncSession {
     switch reply {
     case .okay:
       _ = try await conn.readExact(4)
+      streamComplete = true
     case .fail:
+      streamComplete = true
       throw try await readFail()
     default:
       throw DroidMirroringError.adbProtocol("SEND: unexpected reply \(reply.rawValue)")

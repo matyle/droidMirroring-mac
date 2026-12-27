@@ -188,7 +188,7 @@ private struct ConnectedPhoneCard: View {
   @EnvironmentObject private var monitor: DeviceMonitor
 
   var body: some View {
-    let phone = monitor.devices.first { $0.state == .online }
+    let phone = SessionCoordinator.shared.homeDevice ?? monitor.devices.first { $0.state == .online }
     HStack(spacing: 10) {
       Circle()
         .fill(phone == nil ? Palette.secondaryText.opacity(0.5) : Palette.online)
@@ -398,9 +398,9 @@ private struct GeneralPage: View {
 
 private struct MirrorPage: View {
   @AppStorage("mirror.codec") private var codec = "h265"
-  @AppStorage("mirror.bitrate") private var bitrate = 4
-  @AppStorage("mirror.maxFps") private var maxFps = 30
-  @AppStorage("mirror.maxEdge") private var edge=1600
+  @AppStorage("mirror.bitrate") private var bitrate = 8
+  @AppStorage("mirror.maxFps") private var maxFps = 60
+  @AppStorage("mirror.maxEdge") private var edge=0
   @AppStorage("pad.haptic") private var haptic=true
   @AppStorage("pad.reverseVertical") private var reverseVertical=true
   @AppStorage("pad.touch") private var touch=true

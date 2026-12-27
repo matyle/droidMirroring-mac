@@ -138,7 +138,7 @@ public final class DeviceMonitor: ObservableObject {
       let market = lines.dropFirst(3).first(where:{!$0.isEmpty}) ?? ""
       d.hardwareSerial = hardware
       d.marketName = market
-      if sdk > 0 {
+      if sdk > 0 && lines.count >= 3 {
         await MainActor.run {
           self.propsCache[device.id] = (sdk: sdk, manufacturer: manufacturer, hardware: hardware, market: market)
         }

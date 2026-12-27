@@ -243,11 +243,12 @@ struct PairingSheet:View {
     guard mode == .qr,!scanned,!link.busy,let ep=link.candidates.first(where:{$0.serviceName==qrName}) else {return}
     scanned=true;link.pair(ep,code:password)
   }
+  private static let qrContext = CIContext()
   private var qrImage:Image {
     let filter=CIFilter.qrCodeGenerator()
     filter.message=Data("WIFI:T:ADB;S:\(qrName);P:\(password);;".utf8)
     filter.correctionLevel="M"
-    guard let result=filter.outputImage,let cg=CIContext().createCGImage(result,from:result.extent) else {return Image(systemName:"qrcode")}
+    guard let result=filter.outputImage,let cg=Self.qrContext.createCGImage(result,from:result.extent) else {return Image(systemName:"qrcode")}
     return Image(nsImage:NSImage(cgImage:cg,size:.zero))
   }
   private var footer:some View {

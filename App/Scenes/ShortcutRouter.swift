@@ -50,7 +50,7 @@ final class ShortcutRouter:ObservableObject {
     }
     guard win.attachedSheet==nil,win.sheetParent==nil,NSApp.modalWindow==nil else {return false}
     let mirror=activeMirror
-    let view=win.firstResponder as? MirrorEventView
+    let view=(win.firstResponder as? MirrorEventView) ?? mirror?.eventView
     if let view,view.hasMarkedText() {return false}
     if win.firstResponder is NSTextView || win.firstResponder is NSTextField {return false}
     let chord=PhoneChord(event:e)
@@ -60,7 +60,7 @@ final class ShortcutRouter:ObservableObject {
       return true
     }
     if let action=ShortcutMap.shared.action(for:chord),
-       (mirror != nil && view===mirror?.eventView || (win===homeWindow && !action.mirrorOnly)) {
+       (mirror != nil || (win===homeWindow && !action.mirrorOnly)) {
       consumed.insert(e.keyCode)
       if !e.isARepeat || action.mayRepeat {view?.prepareForShortcut();perform(action)}
       return true

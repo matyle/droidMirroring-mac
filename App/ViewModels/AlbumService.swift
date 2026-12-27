@@ -182,7 +182,8 @@ actor AlbumService {
       }
     } catch {
       await link.close()
-      _ = try? await adb.shell("rm -f \(temp)",serial:serial)
+      let adb = self.adb, serial = self.serial
+      Task.detached { _ = try? await adb.shell("rm -f \(temp)", serial: serial) }
       throw error
     }
   }

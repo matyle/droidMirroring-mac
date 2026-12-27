@@ -44,17 +44,28 @@ private struct TextureLease: @unchecked Sendable {
 
 public final class MetalFrameRenderer: @unchecked Sendable {
   public let layer: CAMetalLayer
-  public var onDimensionsChanged: (@Sendable (CGSize) -> Void)?
-  public var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
   private let frameLock = NSLock()
+  private var _onDimensionsChanged: (@Sendable (CGSize) -> Void)?
+  private var _onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+  private var _meter: StreamMeter?
+  public var onDimensionsChanged: (@Sendable (CGSize) -> Void)? {
+    get { frameLock.withLock { _onDimensionsChanged } }
+    set { frameLock.withLock { _onDimensionsChanged = newValue } }
+  }
+  public var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
+    get { frameLock.withLock { _onFrame } }
+    set { frameLock.withLock { _onFrame = newValue } }
+  }
+  public var meter: StreamMeter? {
+    get { frameLock.withLock { _meter } }
+    set { frameLock.withLock { _meter = newValue } }
+  }
   private var lastBuffer: CVPixelBuffer?
   private var dimensions: CGSize = .zero
   public var lastDimensions: CGSize { frameLock.withLock { dimensions } }
   public var lastPixelBuffer: CVPixelBuffer? { frameLock.withLock { lastBuffer } }
   private let displayQueue = DispatchQueue(label: "mirror.display", qos: .userInteractive)
   private var mailbox = DisplayMailbox<CVPixelBuffer>()
-
-  public var meter: StreamMeter?
   private let device: MTLDevice
   private let commandQueue: MTLCommandQueue
   private var textureCache: CVMetalTextureCache?
@@ -91,9 +102,10 @@ public final class MetalFrameRenderer: @unchecked Sendable {
   }
 
   private func record(_ pixelBuffer:CVPixelBuffer) {
-    if let onFrame {
+    frameLock.withLock { lastBuffer = pixelBuffer }
+    if let cb = onFrame {
       let pts = CMTimeMakeWithSeconds(CACurrentMediaTime(), preferredTimescale: 1_000_000_000)
-      onFrame(pixelBuffer, pts)
+      cb(pixelBuffer, pts)
     }
   }
 
@@ -166,6 +178,7 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     enc.setFragmentSamplerState(sampler, index: 0)
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
+    let meter = self.meter
     cmd.addCompletedHandler { [lease, meter] buffer in
       withExtendedLifetime(lease) {
         if buffer.status == .completed { meter?.renderedFrame() }

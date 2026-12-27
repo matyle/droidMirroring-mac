@@ -83,11 +83,13 @@ public actor ADBWirelessClient {
       report.finish()
     }
     try process.run()
+    _ = fcntl(secret.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     if let input {try? secret.fileHandleForWriting.write(contentsOf:Data((input+"\n").utf8))}
     try? secret.fileHandleForWriting.close()
+    let gate = ProcessGate(process)
     let timer=Task.detached {
       do {try await Task.sleep(for:.seconds(timeout))} catch {return}
-      if process.isRunning {process.terminate()}
+      gate.timeout()
     }
     defer { timer.cancel() }
     let response:AdbResult=await withTaskCancellationHandler {
@@ -100,11 +102,32 @@ public actor ADBWirelessClient {
       let status=await iterator.next() ?? -1
       return AdbResult(status:status,text:String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines))
     } onCancel: {
-      if process.isRunning {process.terminate()}
+      gate.cancel()
     }
     try Task.checkCancellation()
-    if process.terminationReason == .uncaughtSignal {throw WirelessError.timedOut}
+    if gate.didTimeout {throw WirelessError.timedOut}
     return response
+  }
+
+  private final class ProcessGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let process: Process
+    private var timedOut = false
+    init(_ process: Process) { self.process = process }
+    var didTimeout: Bool { lock.withLock { timedOut } }
+    func timeout() {
+      lock.withLock {
+        if process.isRunning {
+          timedOut = true
+          process.terminate()
+        }
+      }
+    }
+    func cancel() {
+      lock.withLock {
+        if process.isRunning { process.terminate() }
+      }
+    }
   }
 
   static func classify(_ message:String,pairing:Bool)->WirelessError {

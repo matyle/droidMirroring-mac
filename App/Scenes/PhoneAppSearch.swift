@@ -32,7 +32,8 @@ actor PhoneAppReader {
       return AppSearchIndex.parse(result)
     } catch {
       await link.close()
-      _=try? await adb.shell("rm -f \(temp)",serial:serial)
+      let serial = self.serial
+      Task.detached { _ = try? await adb.shell("rm -f \(temp)", serial: serial) }
       throw error
     }
   }
@@ -167,7 +168,7 @@ private struct AppSearchView:View {
             }.padding(8)
           }
           .onChange(of:highlight) {_,id in if let id {reader.scrollTo(id)}}
-          .onChange(of:query) {_,_ in selected=nil; if let id=matches.first?.id {reader.scrollTo(id,anchor:.top)}}
+          .onChange(of:query) {_,newQuery in selected=nil; if let id=PhoneApp.filter(directory.apps,query:newQuery).first?.id {reader.scrollTo(id,anchor:.top)}}
         }
       }
       Divider()

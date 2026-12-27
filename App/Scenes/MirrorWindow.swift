@@ -383,8 +383,13 @@ final class MirrorWindowController: NSWindowController {
 
     // UHID keyboard — create after control channel is fully settled
     try? await Task.sleep(nanoseconds: 300_000_000)
-    let km = UHIDKeyboardManager { queue.yield($0) }
-    await MainActor.run { self.uhidKeyboard = km; self.eventView.uhidKeyboard = km; km.create() }
+    await MainActor.run {
+      guard !Task.isCancelled, self.shutdown == nil, self.controlQueue != nil else { return }
+      let km = UHIDKeyboardManager { queue.yield($0) }
+      self.uhidKeyboard = km
+      self.eventView.uhidKeyboard = km
+      km.create()
+    }
   }
 
   // MARK: actions (wired from MirrorOverlayBar / window menu / keyboard)
@@ -650,7 +655,6 @@ final class MirrorWindowController: NSWindowController {
       let report=(try? await adb.shell(probe,serial:serial)) ?? ""
       guard !Task.isCancelled, window?.isVisible == true else {return}
       let screen=PhoneSurface.current(report,requestedRecents:requestedRecents)
-      if CommandLine.arguments.contains("--check-mirror-metrics") {print("NAV",direction,screen)}
       switch direction {
       case .home: break
       case .overview:

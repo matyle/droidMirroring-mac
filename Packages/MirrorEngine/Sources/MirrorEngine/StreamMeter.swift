@@ -38,7 +38,11 @@ public final class StreamMeter: @unchecked Sendable {
       let time = CACurrentMediaTime()
       incoming.append((time, bytes, pts != nil))
       if let pts {
-        if pending.count > 256 { pending.removeAll() }
+        if pending.count > 256 {
+          let staleCutoff = time - 2
+          pending = pending.filter { $0.value > staleCutoff }
+          if pending.count > 256 { pending.removeAll() }
+        }
         pending[pts] = time
       }
       if incoming.count > 1024 { incoming.removeFirst(512) }

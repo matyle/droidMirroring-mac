@@ -13,7 +13,7 @@ struct MenuBarContent:View {
     let groups=Dictionary(grouping:sessions.connected,by:\.phoneID)
     VStack(alignment:.leading,spacing:11) {
       HStack {
-        Button {sessions.showHome()} label:{Label("设备首页",systemImage:"house")}.buttonStyle(.plain).font(.headline)
+        MenuRowButton {sessions.showHome()} label:{Label("设备首页",systemImage:"house").font(.headline)}
         Spacer()
         Text("\(groups.count) 台设备").foregroundStyle(.secondary).font(.caption)
       }
@@ -29,16 +29,70 @@ struct MenuBarContent:View {
         Label("请解锁手机并允许 USB 调试",systemImage:"lock").foregroundStyle(.orange)
       }
       Divider()
-      Button { PhoneStatus.shared.dismiss(); NSApp.activate(ignoringOtherApps:true); openWindow(id:WindowID.pairing) } label: {
-        Label("添加无线设备…",systemImage:"wifi.router")
-      }.buttonStyle(.plain)
-      HStack {
-        Button {PhoneStatus.shared.dismiss();NSApp.activate();openSettings()} label:{ Label("设置…",systemImage:"gearshape") }
-        Spacer()
-        Button {NSApp.terminate(nil)} label:{Label("退出应用",systemImage:"power")}
-          .keyboardShortcut("q",modifiers:.command)
-      }.buttonStyle(.plain)
-    }.padding(14).frame(width:326)
+      MenuRowButton(fullWidth: true, subtleFill: true) {
+        PhoneStatus.shared.dismiss()
+        NSApp.activate(ignoringOtherApps:true)
+        openWindow(id:WindowID.pairing)
+      } label: {
+        HStack {
+          Label("添加无线设备…",systemImage:"wifi.router")
+          Spacer()
+          Image(systemName:"chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+      }
+      HStack(spacing: 8) {
+        MenuRowButton(fullWidth: true, subtleFill: true) {
+          PhoneStatus.shared.dismiss()
+          NSApp.activate(ignoringOtherApps:true)
+          openSettings()
+        } label: {
+          Label("设置…",systemImage:"gearshape").frame(maxWidth:.infinity,alignment:.center)
+        }
+        MenuRowButton(fullWidth: true, subtleFill: true) {
+          NSApp.terminate(nil)
+        } label: {
+          Label("退出应用",systemImage:"power").frame(maxWidth:.infinity,alignment:.center)
+        }
+        .keyboardShortcut("q",modifiers:.command)
+      }
+    }
+    .padding(14)
+    .frame(width:348)
+    .background(Color(nsColor: .windowBackgroundColor))
+  }
+}
+
+private struct MenuRowButton<Label: View>: View {
+  var fullWidth: Bool = false
+  var subtleFill: Bool = false
+  let action: () -> Void
+  @ViewBuilder let label: () -> Label
+  @State private var hovered = false
+
+  var body: some View {
+    Button(action: action) {
+      label()
+        .foregroundStyle(.primary)
+        .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+          hovered
+            ? Color.accentColor.opacity(0.14)
+            : (subtleFill ? Color(nsColor: .controlBackgroundColor) : Color.clear),
+          in: RoundedRectangle(cornerRadius: 8)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 8)
+            .stroke(
+              hovered ? Color.accentColor.opacity(0.35) : (subtleFill ? Color.primary.opacity(0.10) : Color.clear),
+              lineWidth: 1
+            )
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovered = $0 }
   }
 }
 
@@ -98,16 +152,16 @@ private struct PhoneCard:View {
       HStack(spacing:6) {
         if let live {
           Button {Task {await sessions.stopMirror(for:live)}} label:{
-            Label("停止投屏",systemImage:"stop.fill")
+            Label("停止投屏",systemImage:"stop.fill").fixedSize(horizontal:true,vertical:false)
           }.tint(.red).disabled(working)
         } else {
           Button {Task {await sessions.startMirror(for:target)}} label:{
-            Label("开始投屏",systemImage:"play.fill")
+            Label("开始投屏",systemImage:"play.fill").fixedSize(horizontal:true,vertical:false)
           }.buttonStyle(.borderedProminent).disabled(working)
         }
-        Button {sessions.openFiles(for:target).openAlbum()} label:{Label("相册",systemImage:"photo.stack")}
+        Button {sessions.openFiles(for:target).openAlbum()} label:{Label("相册",systemImage:"photo.stack").fixedSize(horizontal:true,vertical:false)}
           .help("打开手机相册，选择照片或视频导出")
-        Button {sessions.openFiles(for:target).openBrowser()} label:{Label("文件",systemImage:"folder")}
+        Button {sessions.openFiles(for:target).openBrowser()} label:{Label("文件",systemImage:"folder").fixedSize(horizontal:true,vertical:false)}
         Spacer()
         Button {expanded.toggle()} label:{
           HStack(spacing:4){Text("更多");Image(systemName:expanded ? "chevron.up":"chevron.down").font(.caption)}.frame(minWidth:44,minHeight:28).contentShape(Rectangle())
@@ -126,7 +180,9 @@ private struct PhoneCard:View {
         }
       }
     }
-    .padding(12).background(.background.secondary,in:RoundedRectangle(cornerRadius:12))
+    .padding(12)
+    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
   }
 }
 
@@ -169,6 +225,8 @@ final class PhoneStatus:NSObject {
   @objc private func togglePanel() {
     guard let button=item?.button else {return}
     if panel.isShown {dismiss();return}
+    NSApp.activate(ignoringOtherApps: true)
+    panel.appearance = NSApp.effectiveAppearance
     panel.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)
   }
 }

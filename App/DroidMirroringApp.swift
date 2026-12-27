@@ -112,6 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     monitor.start()
     WirelessLink.shared.start()
+    Task { [monitor] in
+      try? await Task.sleep(nanoseconds: 1_500_000_000)
+      guard !SessionCoordinator.shared.hasActiveSession else { return }
+      await monitor.sweepStaleScrcpyServers()
+    }
     deviceCancellable = monitor.$devices
       .removeDuplicates()
       .sink { devices in
@@ -134,8 +139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
   func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { false }
 
   func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows:Bool)->Bool {
-    SessionCoordinator.shared.showHome()
-    return false
+    if !hasVisibleWindows {
+      SessionCoordinator.shared.showHome()
+      return false
+    }
+    return true
   }
 
   func applicationDockMenu(_ sender:NSApplication)->NSMenu? {

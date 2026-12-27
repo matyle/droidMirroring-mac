@@ -324,6 +324,7 @@ struct PhoneAlbum:View {
     }.font(.callout).padding(12)
   }
 
+  @State private var dismissedWhileSaving = false
   var body:some View {
     VStack(spacing:0) {
       controls
@@ -400,6 +401,7 @@ private struct AlbumOriginal:View {
   @State private var saving=false
   @State private var savedURL:URL?
   @State private var temp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+  @State private var dismissedWhileSaving = false
   var body:some View {
     VStack(spacing:14){
       HStack {
@@ -418,7 +420,10 @@ private struct AlbumOriginal:View {
             failure=nil
             savedURL=nil
             Task {
-              defer {saving=false}
+              defer {
+                saving=false
+                if dismissedWhileSaving { try? FileManager.default.removeItem(at:temp) }
+              }
               do {
                 try await AlbumFileWriter.save(url,to:dest,replace:replace)
                 savedURL=dest
@@ -452,7 +457,7 @@ private struct AlbumOriginal:View {
       else if let failure {Text(failure).foregroundStyle(.orange).lineLimit(2)}
       else if url == nil {
         ProgressView(value:min(Double(bytes),Double(item.size)),total:Double(max(1,item.size)))
-        Text("正在传输原件  \(ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)) / \(item.formattedSize)").monospacedDigit()
+        Text("正在传输原件  \(ByteCountFormatter.string(fromByteCount:Int64(clamping:bytes),countStyle:.file)) / \(item.formattedSize)").monospacedDigit()
       } else {Text("原件已加载 · "+item.formattedSize).foregroundStyle(.secondary)}
     }.padding(18).frame(width:680,height:540)
     .interactiveDismissDisabled(saving)
@@ -487,7 +492,11 @@ private struct AlbumOriginal:View {
         if !Task.isCancelled {failure="原件加载失败，请检查手机连接，或确认文件仍在手机上。"}
       }
     }
-    .onDisappear {releasePlayer();try? FileManager.default.removeItem(at:temp)}
+    .onDisappear {
+      releasePlayer()
+      if saving { dismissedWhileSaving = true }
+      else { try? FileManager.default.removeItem(at:temp) }
+    }
   }
   private func releasePlayer() {
     player?.pause()
@@ -622,6 +631,7 @@ private struct BatchExportView:View {
     work=nil
   }
 
+  @State private var dismissedWhileSaving = false
   var body:some View {
     VStack(alignment:.leading,spacing:14) {
       HStack {
