@@ -31,7 +31,7 @@ final class CameraWindowController: NSWindowController, NSToolbarDelegate, NSWin
     let renderer = try MetalFrameRenderer()
     self.renderer = renderer
     self.session = MirrorSession { buffer, _ in
-      renderer.render(pixelBuffer: buffer)
+      renderer.renderLatest(pixelBuffer: buffer)
     }
     self.device = device
 
@@ -79,7 +79,7 @@ final class CameraWindowController: NSWindowController, NSToolbarDelegate, NSWin
       videoCodec: "h264",
       videoSource: "camera",
       cameraFacing: facing,
-      cameraSize: "1920x1080",
+      cameraSize: nil,
       cameraFps: 30,
       audioEnabled: false,
       controlEnabled: true
