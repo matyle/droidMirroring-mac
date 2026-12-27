@@ -12,15 +12,20 @@ import android.graphics.Bitmap
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Size
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
@@ -28,16 +33,39 @@ import java.util.UUID
 /**
  * Zero-ADB local Wi-Fi companion service.
  * Broadcasts `_droidmirror._tcp.` via NsdManager and serves authenticated
- * `/v1/album`, `/v1/album/thumb/{id}`, and `/v1/clipboard` endpoints.
+ * `/v1/album`, `/v1/album/thumb/{id}`, `/v1/clipboard`, and `/v1/ping` endpoints.
  */
 class CompanionService : Service() {
     companion object {
         const val SERVICE_TYPE = "_droidmirror._tcp."
         const val CHANNEL_ID = "droidmirroring_companion"
         const val PREFS = "companion_prefs"
+
+        val localPortFlow = MutableStateFlow(0)
+        val deviceIdFlow = MutableStateFlow("")
+        val authTokenFlow = MutableStateFlow("")
+
+        fun localIPv4(): String {
+            runCatching {
+                val ifaces = NetworkInterface.getNetworkInterfaces()
+                while (ifaces.hasMoreElements()) {
+                    val iface = ifaces.nextElement()
+                    if (!iface.isUp || iface.isLoopback) continue
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            return addr.hostAddress ?: continue
+                        }
+                    }
+                }
+            }
+            return "127.0.0.1"
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var serverSocket: ServerSocket? = null
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
@@ -53,6 +81,8 @@ class CompanionService : Service() {
         authToken = prefs.getString("auth_token", null) ?: UUID.randomUUID().toString().replace("-", "").also {
             prefs.edit().putString("auth_token", it).apply()
         }
+        deviceIdFlow.value = deviceId
+        authTokenFlow.value = authToken
         startForeground(1, buildNotification())
         startServer()
     }
@@ -63,6 +93,7 @@ class CompanionService : Service() {
     override fun onDestroy() {
         unregisterNsd()
         runCatching { serverSocket?.close() }
+        localPortFlow.value = 0
         scope.cancel()
         super.onDestroy()
     }
@@ -71,6 +102,7 @@ class CompanionService : Service() {
         scope.launch {
             val socket = ServerSocket(0)
             serverSocket = socket
+            localPortFlow.value = socket.localPort
             registerNsd(socket.localPort)
             while (isActive && !socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
@@ -94,6 +126,11 @@ class CompanionService : Service() {
                 if (line.isEmpty()) break
                 val idx = line.indexOf(':')
                 if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+            }
+
+            if (method == "GET" && target == "/v1/ping") {
+                writeResponse(s, 200, "application/json", """{"ok":true,"model":"${Build.MODEL}"}""".toByteArray())
+                return
             }
 
             if (headers["authorization"] != "Bearer $authToken") {
@@ -120,8 +157,10 @@ class CompanionService : Service() {
                 method == "POST" && target == "/v1/clipboard" -> {
                     val text = runCatching { JSONObject(body).optString("text", "") }.getOrDefault("")
                     if (text.isNotEmpty()) {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("DroidMirroring", text))
+                        mainHandler.post {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("DroidMirroring", text))
+                        }
                     }
                     writeResponse(s, 200, "application/json", """{"ok":true}""".toByteArray())
                 }

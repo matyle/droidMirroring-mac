@@ -117,7 +117,7 @@ public struct CompanionPairingQR: Equatable, Sendable {
     }
     guard let host = map["host"], !host.isEmpty,
           let portStr = map["port"], let port = Int(portStr), (1...65535).contains(port),
-          let tok = map["tok"], tok.count >= 16,
+          let tok = map["tok"], tok.count >= 6,
           let fp = map["fp"], fp.count >= 16 else { return nil }
     let ver = map["v"].flatMap(Int.init) ?? 1
     let name = map["name"] ?? "Mac"

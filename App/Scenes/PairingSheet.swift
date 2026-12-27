@@ -8,12 +8,14 @@ import SharedModels
 struct PairingSheet:View {
   @ObservedObject var link:WirelessLink = .shared
   @StateObject private var companionBrowser = CompanionBrowser()
+  @StateObject private var pairingServer = CompanionPairingServer()
   @Environment(\.dismiss) private var dismiss
   enum Mode:String,CaseIterable {
     case companion="免调试伴侣", nearby="附近设备", pair="配对码", qr="ADB 二维码", manual="手动连接"
   }
   @State var mode:Mode = .nearby
-  @State private var companionToken = CompanionTrustStore.randomToken()
+  @State private var companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
+  @State private var copiedPairLink = false
   private let trustStore = CompanionTrustStore()
   @State private var selection:String?
   @State var input=""
@@ -50,10 +52,13 @@ struct PairingSheet:View {
   private var defaultNotice:WirelessLink.Notice {
 
     if mode == .companion {
+      if let paired = pairingServer.lastPaired {
+        return .init(.success, "已配对 \(paired.name)", "同一 Wi-Fi 下已建立免调试伴侣连接，可互通剪贴板与相册。")
+      }
       if !companionBrowser.endpoints.isEmpty {
         return .init(.success, "发现 \(companionBrowser.endpoints.count) 台免调试伴侣设备", "同一 Wi-Fi 下已自动发现，无需开启开发者选项。")
       }
-      return .init(.info, "免调试伴侣模式（同一 Wi-Fi）", "在手机上打开 DroidMirroring Companion 并扫描二维码，即可互通剪贴板、相册与文件。")
+      return .init(.info, "免调试伴侣模式（同一 Wi-Fi）", "在手机上安装并打开 DroidMirroring Companion，输入右侧地址与配对码即可免调试连接。")
     }
     if let d=link.online.first,mode == .nearby {
       return .init(.success,"无线调试已连接",d.displayTitle+" · "+link.address(d))
@@ -109,7 +114,8 @@ struct PairingSheet:View {
         Button {
           link.refresh()
           scanned = false
-          companionToken = CompanionTrustStore.randomToken()
+          companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
+          pairingServer.updateToken(companionToken)
         } label:{Label("刷新",systemImage:"arrow.clockwise")}
           .disabled(link.busy).help("重新查找附近的无线设备")
       }.padding(.bottom,16)
@@ -153,9 +159,15 @@ struct PairingSheet:View {
     .onChange(of:link.busy) {_,busy in if !busy {code=""}}
     .onAppear {
       companionBrowser.start()
+      pairingServer.onClipboardReceived = { text in
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+      }
+      pairingServer.start(token: companionToken)
       if let host=link.pairedHost,link.online.isEmpty {mode = .manual;firstTime=false;input=host+":"}
     }
-    .onDisappear {companionBrowser.stop();code="";regenerate()}
+    .onDisappear {companionBrowser.stop();pairingServer.stop();code="";regenerate()}
   }
   private var nearby:some View {
     VStack(alignment:.leading,spacing:12) {
@@ -188,57 +200,89 @@ struct PairingSheet:View {
     }
   }
   private var companionView: some View {
+    let localIP = Self.localWiFiIPv4() ?? "127.0.0.1"
+    let port = pairingServer.listeningPort > 0 ? pairingServer.listeningPort : 54321
     let qrPayload = CompanionPairingQR(
-      host: Self.localWiFiIPv4() ?? "127.0.0.1",
-      port: 54321,
+      host: localIP,
+      port: port,
       token: companionToken,
       fingerprint: trustStore.localFingerprint(),
       macName: Host.current().localizedName ?? "Mac"
     )
-    return VStack(alignment: .leading, spacing: 16) {
-      HStack(alignment: .top, spacing: 20) {
+    return VStack(alignment: .leading, spacing: 14) {
+      HStack(alignment: .top, spacing: 18) {
         makeQRImage(from: qrPayload.uri)
           .interpolation(.none)
           .resizable()
           .scaledToFit()
-          .frame(width: 172, height: 172)
-          .padding(12)
+          .frame(width: 164, height: 164)
+          .padding(10)
           .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
           .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
 
-        VStack(alignment: .leading, spacing: 10) {
-          Text("一次扫码，永久免调试互通")
+        VStack(alignment: .leading, spacing: 9) {
+          Text("一次配对，免开发者选项互通")
             .font(.headline)
-          Text("手机安装 DroidMirroring Companion 后，在同一 Wi-Fi 下扫描左侧二维码即可建立安全加密通道，无需开启开发者选项。")
+          Text("手机安装 DroidMirroring Companion 后，在同一 Wi-Fi 下输入下方地址与 6 位配对码（或扫码）即可直连。")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-          HStack(spacing: 6) {
-            ForEach(["剪贴板互通", "高速相册", "文件直传", "通知同步"], id: \.self) { tag in
-              Text(tag)
-                .font(.caption2.weight(.medium))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.11), in: Capsule())
+          HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Mac 地址与端口").font(.caption2).foregroundStyle(.secondary)
+              Text("\(localIP):\(port)")
+                .font(.callout.monospaced().weight(.medium))
+                .textSelection(.enabled)
+            }
+            Divider().frame(height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("6 位配对码").font(.caption2).foregroundStyle(.secondary)
+              Text(companionToken)
+                .font(.callout.monospaced().weight(.bold))
                 .foregroundStyle(Color.accentColor)
+                .textSelection(.enabled)
             }
           }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-          HStack(spacing: 10) {
-            Button("刷新配对码") { companionToken = CompanionTrustStore.randomToken() }
-              .controlSize(.small)
-            if let ip = Self.localWiFiIPv4() {
-              Text("本机 Wi-Fi: \(ip)")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+          HStack(spacing: 8) {
+            Button {
+              if let url = URL(string: "https://github.com/matyle/droidMirroring-mac/releases/latest") {
+                NSWorkspace.shared.open(url)
+              }
+            } label: {
+              Label("下载伴侣 APK", systemImage: "arrow.down.circle")
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Button {
+              let pb = NSPasteboard.general
+              pb.clearContents()
+              pb.setString(qrPayload.uri, forType: .string)
+              copiedPairLink = true
+              Task {
+                try? await Task.sleep(for: .seconds(2))
+                copiedPairLink = false
+              }
+            } label: {
+              Label(copiedPairLink ? "已复制" : "复制配对链接", systemImage: copiedPairLink ? "checkmark" : "doc.on.doc")
+            }
+            .controlSize(.small)
+
+            Button("刷新码") {
+              companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
+              pairingServer.updateToken(companionToken)
+            }
+            .controlSize(.small)
           }
-          .padding(.top, 2)
         }
       }
-      .padding(18)
+      .padding(16)
       .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
 
