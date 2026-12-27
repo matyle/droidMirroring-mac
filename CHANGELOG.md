@@ -2,6 +2,11 @@
 
 All notable changes to DroidMirroring will be documented in this file.
 
+## [v1.9.2] - 2026-12-27
+
+### 修复
+- **手机相机预览兼容性与流畅度**：移除 `CameraWindow` 中硬编码的 `1920x1080` 分辨率限制，改为自动选择设备镜头支持的最佳分辨率，并切换为单槽 `renderLatest` 渲染以降低帧积压
+
 ## [v1.9.1] - 2026-12-27
 
 ### 新增
