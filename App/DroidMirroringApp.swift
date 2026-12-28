@@ -45,7 +45,7 @@ struct DroidMirroringApp: App {
         Button("Official Website") {
           // The site's root page is Chinese; match the language the app's UI is shown in.
           let isChineseUI = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
-          let site = "https://matyle.github.io/droidMirroring-mac/"
+          let site = "https://droidmirroring.kinboard.top/"
           if let url = URL(string: isChineseUI ? site : site + "en/") {
             NSWorkspace.shared.open(url)
           }
