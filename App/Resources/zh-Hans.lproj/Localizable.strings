@@ -234,6 +234,7 @@
 "Click a macOS notification to open that app in the mirror window." = "点击 Mac 通知即可在镜像窗口直接打开对应应用。";
 "Drop to send to Downloads or install APK" = "松开以发送到下载目录或安装 APK";
 "Reconnected" = "已重新连接";
+"Phone audio can't be captured — mirroring video only" = "无法采集手机声音，仅投屏画面";
 "Disconnected — reconnect your phone to resume" = "连接已断开，请重新连接手机";
 
 

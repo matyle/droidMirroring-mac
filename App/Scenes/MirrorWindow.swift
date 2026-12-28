@@ -261,6 +261,13 @@ final class MirrorWindowController: NSWindowController {
       }
     }
 
+    session.onAudioDisabled = { [weak self] options, error in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        await SessionCoordinator.shared.audioDisabled(in: self, options: options, error: error)
+      }
+    }
+
     // The application-local ShortcutRouter handles all key equivalents.
     window.title="投屏 · "+deviceDisplayName
     window.setAccessibilityLabel("手机投屏 "+deviceDisplayName)
@@ -287,6 +294,7 @@ final class MirrorWindowController: NSWindowController {
     eventView.cancelKeyboardScroll()
     morePopover?.performClose(nil)
     session.onUnexpectedDisconnect=nil
+    session.onAudioDisabled=nil
     resetNavigation()
     uhidKeyboard?.destroy(); uhidKeyboard = nil
     controlQueue?.finish(); controlQueue = nil
