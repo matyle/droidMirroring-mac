@@ -2,6 +2,26 @@
 
 All notable changes to DroidMirroring will be documented in this file.
 
+## [v1.9.3] - 2026-12-28
+
+### 新增
+- **桌面模式应用启动器**：桌面模式工具栏和「更多」菜单新增应用列表，可搜索并直接启动手机应用；适用于系统桌面不支持副屏的机型（如 realme UI / ColorOS）（#29）
+- **免调试伴侣配对**：无线连接弹窗的「免调试伴侣」支持用地址加 6 位配对码配对，可接收手机发来的剪贴板文本，并提供伴侣 APK 下载入口
+
+### 修复
+- **桌面模式导致手机桌面图标消失（#29）**：不再修改系统的 `enable_taskbar` 设置
+- **拔线后手机设置残留**：桌面模式中途断开时，下次连接会自动还原自由窗口设置；还原不会影响正在启动的桌面模式
+- **断开设备后桌面模式窗口残留**：设备断开时自动关闭对应窗口
+
+### 已受 #29 影响的手机如何恢复
+升级不会自动还原旧版本留下的设置。请连接手机，在终端执行以下命令，然后重启手机：
+
+```bash
+adb shell settings delete global enable_taskbar
+adb shell settings delete global enable_freeform_support
+adb shell settings delete global force_resizable_activities
+```
+
 ## [v1.9.2] - 2026-12-27
 
 ### 修复
