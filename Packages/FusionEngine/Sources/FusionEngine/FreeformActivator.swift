@@ -76,15 +76,40 @@ public actor FreeformActivator {
     "force_resizable_activities",
   ]
 
-  private let adb: ADBClient
+  typealias Shell = @Sendable (_ command: String, _ serial: String) async throws -> String
+
+  private let shell: Shell
   private let store: FreeformSnapshotStore
 
+  /// True from the start of `activate` until `deactivate`; the stored snapshot
+  /// belongs to a live session during that time, not to an unclean disconnect.
+  private var isActive = false
+  private var restoreTask: Task<Bool, Never>?
+
   public init(adb: ADBClient, store: FreeformSnapshotStore = .shared) {
-    self.adb = adb
-    self.store = store
+    self.init(store: store) { command, serial in
+      try await adb.shell(command, serial: serial)
+    }
   }
 
+  init(store: FreeformSnapshotStore, shell: @escaping Shell) {
+    self.store = store
+    self.shell = shell
+  }
+
+  /// Use one activator per device. Waits for a restore already in progress.
   public func activate(serial: String) async throws -> ActivationToken {
+    isActive = true
+    await waitForRestore()
+    do {
+      return try await applySettings(serial: serial)
+    } catch {
+      isActive = false
+      throw error
+    }
+  }
+
+  private func applySettings(serial: String) async throws -> ActivationToken {
     let sdk = try await readSDK(serial: serial)
     guard sdk >= 34 else {
       throw DroidMirroringError.unimplemented("FreeformActivator requires Android 14+ (SDK 34); device reports SDK \(sdk)")
@@ -112,15 +137,35 @@ public actor FreeformActivator {
   /// persisted for automatic restore on the next reconnect.
   @discardableResult
   public func deactivate(_ token: ActivationToken) async -> Bool {
+    isActive = false
+    await waitForRestore()
+    return await startRestore(token).value
+  }
+
+  private func waitForRestore() async {
+    while let restoreTask { _ = await restoreTask.value }
+  }
+
+  private func startRestore(_ token: ActivationToken) -> Task<Bool, Never> {
+    let task = Task {
+      let restored = await restore(token)
+      restoreTask = nil
+      return restored
+    }
+    restoreTask = task
+    return task
+  }
+
+  private func restore(_ token: ActivationToken) async -> Bool {
     var allSucceeded = true
     for key in token.restoreSnapshot.keys.sorted() {
       let original = token.restoreSnapshot[key] ?? "null"
       do {
         // "null" means the setting was previously unset — `settings delete` restores that.
         if original == "null" || original.isEmpty {
-          _ = try await adb.shell("settings delete global \(key)", serial: token.serial)
+          _ = try await shell("settings delete global \(key)", token.serial)
         } else {
-          _ = try await adb.shell("settings put global \(key) \(original)", serial: token.serial)
+          _ = try await shell("settings put global \(key) \(original)", token.serial)
         }
       } catch {
         allSucceeded = false
@@ -133,27 +178,29 @@ public actor FreeformActivator {
   }
 
   /// Restores a leftover persisted snapshot (if any) when a device reconnects
-  /// after an earlier unclean disconnect.
+  /// after an earlier unclean disconnect. Returns `true` only if a snapshot was
+  /// restored; does nothing while a session is active or a restore is running.
   @discardableResult
   public func restorePendingIfNeeded(serial: String) async -> Bool {
-    guard let pending = store.snapshot(for: serial) else { return true }
-    return await deactivate(pending)
+    guard !isActive, restoreTask == nil,
+          let pending = store.snapshot(for: serial) else { return false }
+    return await startRestore(pending).value
   }
 
   // MARK: helpers
 
   private func readSDK(serial: String) async throws -> Int {
-    let out = try await adb.shell("getprop ro.build.version.sdk", serial: serial)
+    let out = try await shell("getprop ro.build.version.sdk", serial)
     return Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
   }
 
   private func readGlobal(serial: String, key: String) async throws -> String {
-    let raw = try await adb.shell("settings get global \(key)", serial: serial)
+    let raw = try await shell("settings get global \(key)", serial)
     return raw.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private func writeGlobal(serial: String, key: String, value: String) async throws {
-    _ = try await adb.shell("settings put global \(key) \(value)", serial: serial)
+    _ = try await shell("settings put global \(key) \(value)", serial)
   }
 }
 
