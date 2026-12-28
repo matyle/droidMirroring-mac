@@ -423,7 +423,7 @@ private struct GeneralPage: View {
           }
           Spacer(minLength: 12)
           Button("了解 KodaPad") {
-            if let url = URL(string: "https://kodapad.app") {
+            if let url = URL(string: "https://kodapad.kinboard.top") {
               NSWorkspace.shared.open(url)
             }
           }

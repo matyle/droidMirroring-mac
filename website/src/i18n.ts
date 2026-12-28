@@ -140,7 +140,7 @@ const en = {
     },
     {
       q: "Can I connect without Developer Options, or use my phone as a Mac voice mic, trackpad and fingerprint unlocker?",
-      a: `DroidMirroring focuses strictly on open-source ADB screen mirroring. If you prefer <b>zero Developer Options</b> (1-tap Wi-Fi QR pairing) and want offline GPU Whisper voice typing, a 48 kHz virtual mic, a 120 Hz wireless trackpad, Bluetooth fingerprint Mac unlock, and zero-ADB original photo copy (<code>⌘C</code>), check out the full <a href="https://kodapad.app"><b>KodaPad</b></a> suite or download the Companion edition from the App Store.`,
+      a: `DroidMirroring focuses strictly on open-source ADB screen mirroring. If you prefer <b>zero Developer Options</b> (1-tap Wi-Fi QR pairing) and want offline GPU Whisper voice typing, a 48 kHz virtual mic, a 120 Hz wireless trackpad, Bluetooth fingerprint Mac unlock, and zero-ADB original photo copy (<code>⌘C</code>), check out the full <a href="https://kodapad.kinboard.top"><b>KodaPad</b></a> suite or download the Companion edition from the App Store.`,
     },
   ] as Faq[],
   closer: "Put your phone down. Use it from the Mac.",
@@ -265,7 +265,7 @@ const zh: Strings = {
     },
     {
       q: "不想开开发者选项 / USB 调试，或者想用离线语音输入、无线触控板和手机指纹解锁 Mac？",
-      a: `DroidMirroring 专注于纯粹开源的 ADB 屏幕镜像。如果你不方便开启开发者选项（如受银行/企业应用限制），或者需要<b>免调试扫码直连、本地 GPU Whisper 语音打字、48 kHz 虚拟麦克风、120 Hz 无线触控板、蓝牙指纹一键解锁 Mac 与免调试相册 <code>⌘C</code> 原片直拷</b>，可以直接前往 <a href="https://kodapad.app"><b>kodapad.app</b></a> 购买 <b>KodaPad 完整版</b>，或在应用商店下载伴侣版。`,
+      a: `DroidMirroring 专注于纯粹开源的 ADB 屏幕镜像。如果你不方便开启开发者选项（如受银行/企业应用限制），或者需要<b>免调试扫码直连、本地 GPU Whisper 语音打字、48 kHz 虚拟麦克风、120 Hz 无线触控板、蓝牙指纹一键解锁 Mac 与免调试相册 <code>⌘C</code> 原片直拷</b>，可以直接前往 <a href="https://kodapad.kinboard.top"><b>kodapad.kinboard.top</b></a> 购买 <b>KodaPad 完整版</b>，或在应用商店下载伴侣版。`,
     },
   ],
   closer: "放下手机，在 Mac 上用它。",

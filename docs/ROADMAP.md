@@ -7,7 +7,7 @@
 - **DroidMirroring（本仓库 · 永久免费开源基线）**：
   - 聚焦需要 **USB 调试 / Android 11+ 无线调试** 的全部核心能力：H.265 / H.264 / AV1 VideoToolbox 硬解与 Metal 零拷贝渲染、Mac 原生中文输入法候选框打字、Force Touch 触控板多指导航手势、Samsung DeX / Android 14+ 桌面模式（含内置应用启动器）、手机前后摄像头取景窗口、按需加载相册与访达式 `/sdcard` 文件/APK 管理。
   - **不包含** 独立常驻 Android 客户端与免调试外设服务，保持工程依赖极简、构建透明。
-- **KodaPad（独立商业完整版 / 应用商店伴侣版 · [kodapad.app](https://kodapad.app)）**：
+- **KodaPad（独立商业完整版 / 应用商店伴侣版 · [kodapad.kinboard.top](https://kodapad.kinboard.top)）**：
   - 面向不便开启开发者选项或需要将手机作为 **Mac 无线外设** 的用户，提供免调试扫码直连、本地 GPU Whisper 离线语音输入、48 kHz 虚拟麦克风、120 Hz 无线触控板（含折叠屏双栏工作站）、蓝牙 HID 指纹一键解锁 Mac 锁屏与 `sudo`、验证码自动提取与免调试局域网相册直拷。
 
 ---

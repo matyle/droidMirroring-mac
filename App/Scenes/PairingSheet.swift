@@ -193,7 +193,7 @@ struct PairingSheet: View {
         }
         Spacer(minLength: 8)
         Button("了解 KodaPad") {
-          if let url = URL(string: "https://kodapad.app") {
+          if let url = URL(string: "https://kodapad.kinboard.top") {
             NSWorkspace.shared.open(url)
           }
         }

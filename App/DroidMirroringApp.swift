@@ -53,7 +53,7 @@ struct DroidMirroringApp: App {
           }
         }
         Button("了解 KodaPad 完整版（免调试伴侣）…") {
-          if let url = URL(string: "https://kodapad.app") {
+          if let url = URL(string: "https://kodapad.kinboard.top") {
             NSWorkspace.shared.open(url)
           }
         }

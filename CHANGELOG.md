@@ -7,7 +7,7 @@ All notable changes to DroidMirroring will be documented in this file.
 ## [v1.9.4] - 2026-12-28
 
 ### 架构与定位收敛
-- **回归纯粹投屏开源基线**：移除早期实验性的 `CompanionKit` 与 `Android/` 伴侣骨架代码，使 `DroidMirroring` 保持零额外后台服务、纯粹轻量的 `ADB + scrcpy` 屏幕镜像与文件管理架构；免调试外设伴侣能力（离线语音输入、无线触控板、蓝牙指纹解锁、免调试相册）独立演进为商业版 **[KodaPad](https://kodapad.app)**
+- **回归纯粹投屏开源基线**：移除早期实验性的 `CompanionKit` 与 `Android/` 伴侣骨架代码，使 `DroidMirroring` 保持零额外后台服务、纯粹轻量的 `ADB + scrcpy` 屏幕镜像与文件管理架构；免调试外设伴侣能力（离线语音输入、无线触控板、蓝牙指纹解锁、免调试相册）独立演进为商业版 **[KodaPad](https://kodapad.kinboard.top)**
 - **文件管理器体验升级**：升级顶部面包屑路径导航、文件夹/文件统计胶囊、应用目录语义图标与悬停一键复制（`⌘C`）/ 下载操作
 - **界面视觉更新**：设备首页、文件、相册、无线连接、设置、菜单栏与投屏「更多」面板统一为石墨灰 + 钴蓝配色
 
