@@ -112,19 +112,19 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
         let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
         if ext == "apk" || ext == "xapk" {
-          statusModel.transferStatus = String(localized: "Installing \(name)…")
+          statusModel.transferStatus = "正在安装 \(name)…"
           do {
             guard let adbBin = try ResourceLocator.scrcpyResources().adbBinary else {
               throw DroidMirroringError.adbProtocol("adb binary missing")
             }
             let installer = ADBInstaller(adbBinary: adbBin)
             let pkg = try await installer.install(localURL: url, serial: serial)
-            statusModel.transferStatus = String(localized: "Installed \(pkg ?? name)")
+            statusModel.transferStatus = "已安装 \(pkg ?? name)"
           } catch {
-            statusModel.transferStatus = String(localized: "Install failed: \(name)")
+            statusModel.transferStatus = "安装失败：\(name)"
           }
         } else {
-          statusModel.transferStatus = String(localized: "Sending \(name)…")
+          statusModel.transferStatus = "正在发送 \(name)…"
           do {
             let conn = try await adb.openSyncTransport(serial: serial)
             let sync = SyncSession(connection: conn)
@@ -133,9 +133,9 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
             try? await sync.quit()
             let escaped = remote.replacingOccurrences(of: "'", with: "'\\''")
             _ = try? await adb.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://\(escaped)'", serial: serial)
-            statusModel.transferStatus = String(localized: "Sent \(name) → Downloads")
+            statusModel.transferStatus = "已发送 \(name) → Download"
           } catch {
-            statusModel.transferStatus = String(localized: "Send failed: \(name)")
+            statusModel.transferStatus = "发送失败：\(name)"
           }
         }
       }
@@ -259,8 +259,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   }
 
   private static func mouseHint(captured: Bool) -> String {
-    captured ? String(localized: "Mouse captured · press left ⌘ or ⌥ to release")
-             : String(localized: "Click inside to control with the mouse")
+    captured ? "鼠标已捕获 · 按左 ⌘ 或 ⌥ 释放光标"
+             : "点击桌面画面即可捕获鼠标控制"
   }
 
   // MARK: NSToolbarDelegate
@@ -285,10 +285,10 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
                itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
                willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
     switch itemIdentifier {
-    case ToolbarID.apps:       return makeItem(itemIdentifier, label: String(localized: "Apps"), symbol: "square.grid.2x2", action: #selector(toggleAppLauncher))
-    case ToolbarID.screenshot: return makeItem(itemIdentifier, label: "Screenshot", symbol: "camera", action: #selector(takeScreenshot))
-    case ToolbarID.record:     return makeItem(itemIdentifier, label: "Record", symbol: "record.circle", action: #selector(toggleRecord))
-    case ToolbarID.pin:        return makeItem(itemIdentifier, label: "Pin", symbol: "pin", action: #selector(togglePin))
+    case ToolbarID.apps:       return makeItem(itemIdentifier, label: "应用启动器", symbol: "square.grid.2x2", action: #selector(toggleAppLauncher))
+    case ToolbarID.screenshot: return makeItem(itemIdentifier, label: "截图", symbol: "camera", action: #selector(takeScreenshot))
+    case ToolbarID.record:     return makeItem(itemIdentifier, label: "录屏", symbol: "record.circle", action: #selector(toggleRecord))
+    case ToolbarID.pin:        return makeItem(itemIdentifier, label: "置顶", symbol: "pin", action: #selector(togglePin))
     case ToolbarID.more:       return makeMoreItem(itemIdentifier)
     default: return nil
     }
@@ -307,7 +307,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   }
 
   private func makeMoreItem(_ id: NSToolbarItem.Identifier) -> NSMenuToolbarItem {
-    let label = String(localized: "More")
+    let label = "更多"
     let item = NSMenuToolbarItem(itemIdentifier: id)
     item.label = label
     item.paletteLabel = label
@@ -577,14 +577,12 @@ extension FusionAppWindowController: NSMenuDelegate {
     menu.addItem(launchItem)
     menu.addItem(.separator())
     menu.addItem(menuItem(String(localized: "Screenshot"), #selector(takeScreenshot)))
-    menu.addItem(menuItem(isRecording ? String(localized: "Stop Recording")
-                                      : String(localized: "Start Recording"), #selector(toggleRecord)))
-    menu.addItem(menuItem(isPinned ? String(localized: "Unpin Window")
-                                   : String(localized: "Pin Window"), #selector(togglePin)))
+    menu.addItem(menuItem(isRecording ? "停止录屏" : "开始录屏", #selector(toggleRecord)))
+    menu.addItem(menuItem(isPinned ? "取消置顶" : "窗口置顶", #selector(togglePin)))
     menu.addItem(.separator())
-    menu.addItem(menuItem(String(localized: "Settings…"), #selector(openAppSettings)))
+    menu.addItem(menuItem("偏好设置…", #selector(openAppSettings)))
     menu.addItem(.separator())
-    menu.addItem(menuItem(String(localized: "Exit Desktop Mode"), #selector(exitDesktopMode)))
+    menu.addItem(menuItem("退出桌面模式", #selector(exitDesktopMode)))
   }
 
   private func menuItem(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -652,8 +650,9 @@ private struct DesktopAppLauncherView: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
-        Text(String(localized: "Apps"))
-          .font(.headline)
+        Text("启动手机应用")
+          .font(.system(size: 14, weight: .heavy))
+          .foregroundStyle(DLTheme.ink)
         Spacer()
         Button {
           Task { await reload() }
@@ -662,69 +661,70 @@ private struct DesktopAppLauncherView: View {
         }
         .buttonStyle(.borderless)
         .disabled(loading)
-        .help(String(localized: "Refresh app list"))
+        .help("刷新应用列表")
       }
-      .padding(.horizontal, 12)
-      .padding(.top, 10)
+      .padding(.horizontal, 14)
+      .padding(.top, 12)
       .padding(.bottom, 8)
 
-      TextField(String(localized: "Search apps…"), text: $search)
+      TextField("搜索手机应用…", text: $search)
         .textFieldStyle(.roundedBorder)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
 
-      Divider()
+      Rectangle().fill(DLTheme.hairline).frame(height: 1)
 
       if loading {
         Spacer()
-        ProgressView(String(localized: "Loading apps…"))
+        ProgressView("正在读取手机应用…")
           .controlSize(.small)
         Spacer()
       } else if let error {
         Spacer()
         VStack(spacing: 6) {
           Image(systemName: "exclamationmark.triangle")
-            .foregroundStyle(.secondary)
-          Text(String(localized: "Could not load apps"))
-            .font(.subheadline.weight(.medium))
+            .foregroundStyle(DLTheme.apricot)
+          Text("无法读取应用列表")
+            .font(.subheadline.weight(.bold))
           Text(error)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(DLTheme.ink2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
-          Button(String(localized: "Retry")) {
+          Button("重试") {
             Task { await reload() }
           }
+          .buttonStyle(DLRaisedKeyStyle(height: 28))
           .padding(.top, 4)
         }
         Spacer()
       } else if filtered.isEmpty {
         Spacer()
-        Text(String(localized: "No matching apps"))
+        Text("没有匹配的应用")
           .font(.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(DLTheme.ink2)
         Spacer()
       } else {
         List(filtered) { app in
           Button {
             onLaunch(app)
           } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
               Image(systemName: "app.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DLTheme.scarlet)
               VStack(alignment: .leading, spacing: 1) {
                 Text(app.label)
-                  .font(.body)
+                  .font(.system(size: 13, weight: .semibold))
                   .lineLimit(1)
                 Text(app.packageName)
-                  .font(.caption2)
-                  .foregroundStyle(.secondary)
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(DLTheme.ink2)
                   .lineLimit(1)
               }
               Spacer()
               Image(systemName: "arrow.up.right.square")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(DLTheme.ink3)
             }
             .contentShape(Rectangle())
           }
@@ -734,6 +734,7 @@ private struct DesktopAppLauncherView: View {
       }
     }
     .frame(width: 340, height: 420)
+    .background(DLTheme.canvas)
     .task {
       if apps.isEmpty {
         await reload()

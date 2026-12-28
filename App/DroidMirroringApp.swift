@@ -23,12 +23,10 @@ struct DroidMirroringApp: App {
   }
 
   var body: some Scene {
-    Window("DroidMirroring", id:"device-home") {
+    WindowGroup("DroidMirroring", id:"device-home") {
       DeviceHome().environmentObject(appDelegate.monitor)
     }
-    .defaultSize(width:960,height:640)
-    .defaultLaunchBehavior(.presented)
-    .restorationBehavior(.disabled)
+    .defaultSize(width:1020,height:650)
     .commands {
       CommandGroup(replacing: .newItem) {}
       CommandMenu("手机") {
@@ -38,30 +36,34 @@ struct DroidMirroringApp: App {
       }
       // About menu
       CommandGroup(after: .appInfo) {
-        Button("Check for Updates…") {
+        Button("检查更新…") {
           NSWorkspace.shared.open(URL(string: "https://github.com/matyle/droidMirroring-mac/releases/latest")!)
         }
         Divider()
-        Button("Official Website") {
-          // The site's root page is Chinese; match the language the app's UI is shown in.
+        Button("官方网站") {
           let isChineseUI = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
           let site = "https://droidmirroring.kinboard.top/"
           if let url = URL(string: isChineseUI ? site : site + "en/") {
             NSWorkspace.shared.open(url)
           }
         }
-        Button("GitHub Repository") {
+        Button("GitHub 仓库") {
           if let url = URL(string: "https://github.com/matyle/droidMirroring-mac") {
             NSWorkspace.shared.open(url)
           }
         }
+        Button("了解 KodaPad 完整版（免调试伴侣）…") {
+          if let url = URL(string: "https://kodapad.app") {
+            NSWorkspace.shared.open(url)
+          }
+        }
         Divider()
-        Button("DroidMirroring \(appVersion)") {
+        Button("关于 DroidMirroring \(appVersion)") {
           NSApp.orderFrontStandardAboutPanel(options: [
             NSApplication.AboutPanelOptionKey.applicationIcon: NSApp.applicationIconImage as Any,
             NSApplication.AboutPanelOptionKey.applicationName: "DroidMirroring",
             NSApplication.AboutPanelOptionKey.applicationVersion: appVersion,
-            NSApplication.AboutPanelOptionKey.version: "Built with Swift 6",
+            NSApplication.AboutPanelOptionKey.version: "Swift 6 · Graphite Cobalt",
           ])
         }
       }
@@ -79,7 +81,7 @@ struct DroidMirroringApp: App {
     Window("无线连接", id: WindowID.pairing) {
       PairingWindow()
     }
-    .defaultSize(width:620,height:490)
+    .defaultSize(width:640,height:550)
     .windowResizability(.contentMinSize)
     .restorationBehavior(.disabled)
     .defaultLaunchBehavior(.suppressed)
@@ -140,8 +142,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
   func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows:Bool)->Bool {
     if !hasVisibleWindows {
-      SessionCoordinator.shared.showHome()
-      return false
+      if SessionCoordinator.shared.presentHome != nil {
+        SessionCoordinator.shared.showHome()
+        return false
+      }
+      return true
     }
     return true
   }

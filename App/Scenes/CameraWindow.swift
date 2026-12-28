@@ -47,7 +47,7 @@ final class CameraWindowController: NSWindowController, NSToolbarDelegate, NSWin
       defer: false
     )
     let name = device.model.isEmpty ? device.id : device.model
-    window.title = String(localized: "Camera — \(name)")
+    window.title = "手机相机 — \(name)"
     window.toolbarStyle = .unified
     window.contentView = view
     window.center()
@@ -150,13 +150,13 @@ final class CameraWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
   func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
     switch id {
-    case ToolbarID.flip:       return makeItem(id, label: String(localized: "Switch Camera"), symbol: "arrow.triangle.2.circlepath.camera", action: #selector(flipCamera))
-    case ToolbarID.torch:      return makeItem(id, label: String(localized: "Flashlight"), symbol: "flashlight.off.fill", action: #selector(toggleTorch))
-    case ToolbarID.zoomOut:    return makeItem(id, label: String(localized: "Zoom Out"), symbol: "minus.magnifyingglass", action: #selector(zoomOut))
-    case ToolbarID.zoomIn:     return makeItem(id, label: String(localized: "Zoom In"), symbol: "plus.magnifyingglass", action: #selector(zoomIn))
-    case ToolbarID.screenshot: return makeItem(id, label: String(localized: "Capture"), symbol: "camera", action: #selector(takeSnapshot))
-    case ToolbarID.record:     return makeItem(id, label: String(localized: "Record"), symbol: "record.circle", action: #selector(toggleRecord))
-    case ToolbarID.pin:        return makeItem(id, label: String(localized: "Pin"), symbol: "pin", action: #selector(togglePin))
+    case ToolbarID.flip:       return makeItem(id, label: "切换镜头", symbol: "arrow.triangle.2.circlepath.camera", action: #selector(flipCamera))
+    case ToolbarID.torch:      return makeItem(id, label: "闪光灯", symbol: "flashlight.off.fill", action: #selector(toggleTorch))
+    case ToolbarID.zoomOut:    return makeItem(id, label: "缩小", symbol: "minus.magnifyingglass", action: #selector(zoomOut))
+    case ToolbarID.zoomIn:     return makeItem(id, label: "放大", symbol: "plus.magnifyingglass", action: #selector(zoomIn))
+    case ToolbarID.screenshot: return makeItem(id, label: "拍照", symbol: "camera", action: #selector(takeSnapshot))
+    case ToolbarID.record:     return makeItem(id, label: "录像", symbol: "record.circle", action: #selector(toggleRecord))
+    case ToolbarID.pin:        return makeItem(id, label: "窗口置顶", symbol: "pin", action: #selector(togglePin))
     default: return nil
     }
   }
@@ -272,18 +272,18 @@ extension CameraWindowController: NSToolbarItemValidation {
     case "droidmirroring.camera.torch":
       item.image = NSImage(
         systemSymbolName: isTorchOn ? "flashlight.on.fill" : "flashlight.off.fill",
-        accessibilityDescription: String(localized: "Flashlight")
+        accessibilityDescription: "闪光灯"
       )
       return facing == "back"
     case "droidmirroring.camera.record":
       item.image = NSImage(
         systemSymbolName: isRecording ? "stop.circle.fill" : "record.circle",
-        accessibilityDescription: String(localized: "Record")
+        accessibilityDescription: "录像"
       )
     case "droidmirroring.camera.pin":
       item.image = NSImage(
         systemSymbolName: isPinned ? "pin.fill" : "pin",
-        accessibilityDescription: String(localized: "Pin")
+        accessibilityDescription: "置顶"
       )
     default:
       break

@@ -460,7 +460,11 @@ final class SessionCoordinator: ObservableObject {
       browser(for:device).viewModel.selectedShortcut="home"
     }
     NSApp.activate(ignoringOtherApps:true)
-    presentHome?()
+    if let win = ShortcutRouter.shared.homeWindow, win.isVisible {
+      win.makeKeyAndOrderFront(nil)
+    } else {
+      presentHome?()
+    }
   }
 
   func browser(for device:Device)->FilesWindowController {
@@ -475,7 +479,11 @@ final class SessionCoordinator: ObservableObject {
     trustDevice(device.id)
     homeRoute=device.id
     NSApp.activate(ignoringOtherApps:true)
-    presentHome?()
+    if let win = ShortcutRouter.shared.homeWindow, win.isVisible {
+      win.makeKeyAndOrderFront(nil)
+    } else {
+      presentHome?()
+    }
     return browser(for:device)
   }
 

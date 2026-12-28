@@ -43,11 +43,11 @@ struct StreamInfo: View {
   @State private var sample:StreamMeter.Sample?
   @State private var latency:Double?
   private func metric(_ key:String,_ value:String)->some View {
-    HStack(spacing:4){ Text(key).foregroundStyle(.secondary); Spacer(minLength:2); Text(value).monospacedDigit() }
+    DLLeaderRow(title: key, value: value, valueColor: DLTheme.ink)
   }
   var body:some View {
     if size || fps || rate || delay || pacing {
-      VStack(spacing:5) {
+      VStack(spacing:6) {
         if let s=sample {
           if size {metric("分辨率",s.width==0 ? "等待画面":"\(s.width) × \(s.height)")}
           if fps {metric(s.renderFallback ? "渲染帧率":"显示帧率",String(format:"%.1f FPS",s.fps))}
@@ -57,10 +57,10 @@ struct StreamInfo: View {
               .help("近两秒内，95% 的显示帧间隔不超过该值。画面静止也会影响间隔，低于 10 FPS 时隐藏。")
           }
           if rate {metric("视频带宽",String(format:"%.2f Mbps",s.mbps))}
-          if delay {metric("解码",s.decodeMS.map{String(format:"%.1f ms",$0)} ?? "—")}
-        } else {Text("未在投屏").foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+          if delay {metric("解码耗时",s.decodeMS.map{String(format:"%.1f ms",$0)} ?? "—")}
+        } else {Text("未在投屏").font(.caption).foregroundStyle(DLTheme.ink2).frame(maxWidth:.infinity,alignment:.leading)}
         if delay { metric("ADB 往返",latency.map{String(format:"%.1f ms",$0)} ?? "—") }
-      }.font(.caption).padding(.horizontal,12).padding(.bottom,4)
+      }
       .help("最近两秒的实收视频码率和显示帧率。系统未提供上屏时间时显示 GPU 渲染完成帧率。静止画面可能为零。ADB 往返不包含屏幕采集和显示时间。")
       .task(id:serial) {
         while !Task.isCancelled {
@@ -136,21 +136,28 @@ final class PinnedStats: ObservableObject {
 private struct StatsCard:View {
   let device:Device
   var body:some View {
-    VStack(spacing:8) {
+    VStack(spacing:9) {
       HStack(spacing:6) {
-        Image(systemName:device.transport == .usb ? "cable.connector":"wifi")
-        Text(device.linkName).fontWeight(.semibold)
-        Text("实时参数").foregroundStyle(.secondary)
+        Circle().fill(DLTheme.scarlet).frame(width:7,height:7)
+        Text("\(device.linkName) · 实时参数")
+          .font(.system(size: 12, weight: .heavy))
+          .foregroundStyle(DLTheme.ink)
         Spacer()
         Button {PinnedStats.shared.toggle(device)} label:{
-          Image(systemName:"pin.fill").frame(width:26,height:24).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+          Image(systemName:"pin.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(DLTheme.scarlet)
+            .frame(width:24,height:22)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
           .accessibilityLabel("取消置顶").help("取消置顶")
-      }.padding(.leading,12).padding(.trailing,6)
-      Divider()
+      }
+      Rectangle().fill(DLTheme.hairline).frame(height:1)
       StreamInfo(serial:device.id)
-    }.padding(.vertical,8).frame(width:208)
-      .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
-      .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(.primary.opacity(0.12)))
+    }
+    .padding(12)
+    .frame(width:228)
+    .background(DLTheme.tile, in: RoundedRectangle(cornerRadius:16, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius:16, style: .continuous).strokeBorder(DLTheme.hairline))
   }
 }

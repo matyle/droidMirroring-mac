@@ -1148,10 +1148,10 @@ struct MoreActionsPanel: View {
 
   var audioLabel: String {
     switch state.audioOutput {
-    case "mac":   return String(localized: "Mac")
-    case "both":  return String(localized: "Both")
-    case "phone": return String(localized: "Phone")
-    default:      return String(localized: "Mute")
+    case "mac":   return "Mac 播放"
+    case "both":  return "双端同时"
+    case "phone": return "仅手机"
+    default:      return "静音"
     }
   }
 
@@ -1167,31 +1167,39 @@ struct MoreActionsPanel: View {
   var body: some View {
     VStack(spacing:12) {
       HStack {
-        Button(action:onFindApp) {Label(keys.label(.findApp),systemImage:"magnifyingglass")}
+        Button(action:onFindApp) {
+          Label(keys.label(.findApp),systemImage:"magnifyingglass")
+            .font(.system(size: 12, weight: .bold))
+        }
+        .buttonStyle(DLRaisedKeyStyle(height: 28))
         Spacer()
-        Button(action:onShortcuts) {Label(keys.label(.shortcuts,"快捷键"),systemImage:"keyboard")}
-      }.buttonStyle(.plain).font(.callout)
-      Divider()
-      LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:9) {
+        Button(action:onShortcuts) {
+          Label(keys.label(.shortcuts,"快捷键"),systemImage:"keyboard")
+            .font(.system(size: 12, weight: .semibold))
+        }
+        .buttonStyle(DLRaisedKeyStyle(height: 28))
+      }
+      Rectangle().fill(DLTheme.hairline).frame(height:1)
+      LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:10) {
         Tile(symbol:"chevron.backward",label:"返回",action:onBack)
         Tile(symbol:"house",label:"回桌面",action:onHome).help(keys.label(.home,"三指大幅上滑松手回桌面"))
         Tile(symbol:"square.stack",label:"最近任务",action:onRecents).help(keys.label(.recents,"三指上滑停稳查看最近任务，三指下滑退出"))
         Tile(symbol:"switch.2",label:"控制中心",action:onControlCenter)
 
-        Tile(symbol:"photo.stack",label:"相册",tint:.accentColor,action:onAlbum)
-        Tile(symbol:"folder",label:"文件",tint:.accentColor,action:onFiles)
+        Tile(symbol:"photo.stack",label:"相册",active:true,action:onAlbum)
+        Tile(symbol:"folder",label:"文件",active:true,action:onFiles)
         Tile(symbol:"camera",label:"截图",action:onScreenshot)
         Tile(symbol:state.isRecording ? "stop.circle.fill":"record.circle",
-             label:state.isRecording ? "停止录制":"录屏",tint:state.isRecording ? .red:nil,action:onRecord)
+             label:state.isRecording ? "停止录制":"录屏",active:state.isRecording,action:onRecord)
 
-        Tile(symbol:"sun.max.fill",label:"亮屏",tint:state.isScreenOff ? nil:.orange,action:onWake)
-        Tile(symbol:"moon.fill",label:"息屏",tint:state.isScreenOff ? .indigo:nil,action:onScreenOff)
+        Tile(symbol:"sun.max.fill",label:"亮屏",active:!state.isScreenOff,action:onWake)
+        Tile(symbol:"moon.fill",label:"息屏",active:state.isScreenOff,action:onScreenOff)
         Tile(symbol:"rotate.right",label:"旋转",action:onRotate)
-        Tile(symbol:state.isPinned ? "pin.fill":"pin",label:state.isPinned ? "取消置顶":"窗口置顶",tint:state.isPinned ? .accentColor:nil,action:onPin)
+        Tile(symbol:state.isPinned ? "pin.fill":"pin",label:state.isPinned ? "取消置顶":"窗口置顶",active:state.isPinned,action:onPin)
 
         Tile(symbol:"display",label:"桌面模式",action:onDesktop)
         Tile(symbol:state.isClipboardSyncing ? "doc.on.clipboard.fill":"doc.on.clipboard",
-             label:"剪贴板",tint:state.isClipboardSyncing ? .accentColor:nil,action:onClipboard)
+             label:"剪贴板",active:state.isClipboardSyncing,action:onClipboard)
         Tile(symbol:"bell.badge",label:"通知",action:onNotifications)
         Tile(symbol:"gearshape",label:"设置") {
           onSettings()
@@ -1199,54 +1207,77 @@ struct MoreActionsPanel: View {
           openSettings()
         }
       }
-      Divider()
+      Rectangle().fill(DLTheme.hairline).frame(height:1)
       HStack(spacing:8) {
-        Button(action:onCycleAudio) {Label(audioLabel,systemImage:audioSymbol)}
-          .buttonStyle(.plain).help("切换音频输出，会短暂重连")
+        Button(action:onCycleAudio) {
+          Label(audioLabel,systemImage:audioSymbol)
+            .font(.system(size: 12, weight: .bold))
+        }
+        .buttonStyle(DLRaisedKeyStyle(height: 28))
+        .help("切换音频输出位置")
         Spacer()
-        Button(action:onVolDown) {Image(systemName:"speaker.minus").frame(width:24,height:16)}.accessibilityLabel("降低音量")
-        Button(action:onVolUp) {Image(systemName:"speaker.plus").frame(width:24,height:16)}.accessibilityLabel("提高音量")
+        Button(action:onVolDown) { Image(systemName:"speaker.minus") }
+          .buttonStyle(DLRaisedKeyStyle(height: 28))
+          .accessibilityLabel("降低音量")
+        Button(action:onVolUp) { Image(systemName:"speaker.plus") }
+          .buttonStyle(DLRaisedKeyStyle(height: 28))
+          .accessibilityLabel("提高音量")
       }
       HStack {
-        Text("帧率上限")
+        Text("最高帧率")
+          .font(.system(size: 12.5, weight: .bold))
+          .foregroundStyle(DLTheme.ink)
+        Spacer()
         Picker("帧率上限",selection:Binding(get:{state.currentFps},set:{if $0 != state.currentFps {onFpsChange($0)}})) {
           ForEach([30,60,90,120],id:\.self) {fps in Text("\(fps)").tag(fps)}
-        }.labelsHidden().pickerStyle(.segmented).help("选择每秒最大帧数，会短暂重连")
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(width: 196)
+        .help("选择每秒最大帧数")
       }
       Button(action:onStop) {
-        Label("停止投屏",systemImage:"stop.fill").fontWeight(.medium)
-          .frame(maxWidth:.infinity,minHeight:28)
-          .background(Color.red.opacity(0.10),in:RoundedRectangle(cornerRadius:8))
+        Label("停止投屏",systemImage:"stop.fill")
+          .font(.system(size: 12.5, weight: .bold))
+          .foregroundStyle(.white)
+          .frame(maxWidth:.infinity,minHeight:32)
+          .background(DLTheme.scarlet, in: RoundedRectangle(cornerRadius:10, style: .continuous))
           .contentShape(Rectangle())
-      }.buttonStyle(.plain).foregroundStyle(.red)
+      }
+      .buttonStyle(.plain)
     }
-    .padding(12)
-    .frame(width: 340)
+    .padding(14)
+    .frame(width: 344)
+    .background(DLTheme.canvas)
   }
 }
 
 private struct Tile: View {
   let symbol: String
   let label: String
-  var tint: Color? = nil
+  var active: Bool = false
   let action: () -> Void
 
   @State private var hovering = false
 
   var body: some View {
     Button(action: action) {
-      VStack(spacing: 4) {
+      VStack(spacing: 5) {
         Image(systemName:symbol)
-          .font(.system(size:17,weight:.medium))
-        .foregroundStyle(tint ?? .primary)
-        .frame(width: 44, height: 38)
-        .background(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(hovering ? Color.primary.opacity(0.18) : Color.primary.opacity(0.08))
-        )
+          .font(.system(size:16,weight:.semibold))
+          .foregroundStyle(active ? DLTheme.scarlet : DLTheme.ink)
+          .frame(width: 48, height: 38)
+          .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .fill(hovering ? DLTheme.raised : DLTheme.tile)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .strokeBorder(active ? DLTheme.scarlet.opacity(0.45) : DLTheme.hairline, lineWidth: 1)
+          )
         Text(label)
-          .font(.system(size: 11))
-          .foregroundStyle(.primary)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(DLTheme.ink2)
       }
       .frame(maxWidth: .infinity)
       .contentShape(Rectangle())

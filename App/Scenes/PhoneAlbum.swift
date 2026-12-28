@@ -20,7 +20,7 @@ private final class Gallery: ObservableObject {
   @Published var attempted = Set<String>()
   @Published var generation = UUID()
   private let cache = NSCache<NSString,NSImage>()
-  let limit = 24
+  let limit = 72
   var pages:Int { max(1,(items.count + limit - 1)/limit) }
   var slice: [AlbumItem] { Array(items.dropFirst(page*limit).prefix(limit)) }
   init(serial:String) {
@@ -224,170 +224,248 @@ struct PhoneAlbum:View {
   }
 
   private var controls:some View {
-    VStack(spacing:10) {
-      HStack {
-        Label("手机相册",systemImage:"photo.stack").font(.headline)
-        Picker("相册",selection:$model.folder) {
-          Text("所有相册").tag("")
-          ForEach(model.albums,id:\.self) { path in Text(label(path)).tag(path) }
-        }.labelsHidden().frame(maxWidth:260).disabled(model.indexing)
+    VStack(spacing: 12) {
+      HStack(alignment: .bottom, spacing: 12) {
+        VStack(alignment: .leading, spacing: 3) {
+          DLMonoLabel("ADB MEDIA ALBUM · ORIGINAL STREAM")
+          Text("手机相册")
+            .font(.system(size: 23, weight: .heavy))
+            .foregroundStyle(DLTheme.ink)
+        }
+
         Spacer()
-        Picker("类型",selection:$model.kind) {
-          Text("全部").tag(0);Text("照片").tag(1);Text("视频").tag(2)
-        }.labelsHidden().pickerStyle(.segmented).frame(width:160)
-        Button {refresh=UUID()} label:{Image(systemName:"arrow.clockwise")}
-          .disabled(model.indexing || !marked.isEmpty).help(marked.isEmpty ? "刷新相册":"请先完成多选")
+
+        if let copyFeedback {
+          Text(copyFeedback)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(DLTheme.periwinkle)
+            .lineLimit(1)
+        }
+
+        Picker("相册目录", selection: $model.folder) {
+          Text("全部相册").tag("")
+          ForEach(model.albums, id: \.self) { path in Text(label(path)).tag(path) }
+        }
+        .labelsHidden()
+        .frame(maxWidth: 210)
+        .disabled(model.indexing)
+
+        HStack(spacing: 2) {
+          albumKindPill("全部", tag: 0)
+          albumKindPill("照片", tag: 1)
+          albumKindPill("视频", tag: 2)
+        }
+        .padding(2)
+        .background(DLTheme.tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DLTheme.hairline))
+
+        Button {
+          refresh = UUID()
+        } label: {
+          Image(systemName: "arrow.clockwise")
+        }
+        .buttonStyle(DLRaisedKeyStyle(height: 32))
+        .disabled(model.indexing || !marked.isEmpty)
+        .help(marked.isEmpty ? "刷新相册" : "请先结束多选")
       }
-      HStack(spacing:10) {
-        HStack(spacing:6) {
-          Image(systemName:"magnifyingglass").foregroundStyle(.secondary).font(.callout)
-          TextField("按文件名搜索",text:$search).textFieldStyle(.plain)
+
+      HStack(spacing: 10) {
+        HStack(spacing: 6) {
+          Image(systemName: "magnifyingglass")
+            .foregroundStyle(DLTheme.ink2)
+            .font(.system(size: 12, weight: .semibold))
+          TextField("搜索文件名…", text: $search)
+            .textFieldStyle(.plain)
           if !search.isEmpty {
-            Button {search=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
-              .buttonStyle(.plain).accessibilityLabel("清除搜索")
+            Button { search = "" } label: {
+              Image(systemName: "xmark.circle.fill").foregroundStyle(DLTheme.ink2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("清除搜索")
           }
         }
-        .padding(.horizontal,10)
-        .padding(.vertical,6)
-        .background(Color(nsColor:.controlBackgroundColor),in:Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10)))
-        .frame(minWidth:150,maxWidth:280)
-        Spacer(minLength:0)
+        .padding(.horizontal, 11)
+        .frame(height: 32)
+        .background(DLTheme.tile, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DLTheme.hairline))
+        .frame(minWidth: 160, maxWidth: 280)
+
+        Spacer(minLength: 0)
+
         if selecting {
-          Button(pageMarked ? "取消本页":"全选本页") {
-            let remove=pageMarked
-            for item in model.slice {marked[item.id] = remove ? nil : item}
-            anchor=nil
-          }.disabled(model.items.isEmpty)
+          Button(pageMarked ? "取消本页" : "全选本页") {
+            let remove = pageMarked
+            for item in model.slice { marked[item.id] = remove ? nil : item }
+            anchor = nil
+          }
+          .buttonStyle(DLRaisedKeyStyle(height: 30))
+          .disabled(model.items.isEmpty)
         }
+
         Button {
           selecting.toggle()
           marked.removeAll()
-          anchor=nil
+          anchor = nil
         } label: {
-          Label(selecting ? "完成":"多选",systemImage:selecting ? "checkmark":"checkmark.circle")
-        }.disabled(model.loading).help(selecting ? "结束选择并清空勾选":"也可以按住 ⌘ 点选，按住 ⇧ 连选")
+          Label(selecting ? "退出多选" : "批量多选", systemImage: selecting ? "xmark" : "checkmark.circle")
+        }
+        .buttonStyle(DLRaisedKeyStyle(height: 30))
+        .disabled(model.loading)
+        .help(selecting ? "结束多选并清空勾选" : "也可悬停单张照片直接复制 (⌘C) 或导出")
       }
-    }.padding(12)
+    }
+    .padding(.horizontal, 22)
+    .padding(.top, 18)
+    .padding(.bottom, 12)
+  }
+
+  private func albumKindPill(_ title: String, tag: Int) -> some View {
+    let active = model.kind == tag
+    return Button {
+      model.kind = tag
+    } label: {
+      Text(title)
+        .font(.system(size: 12, weight: active ? .bold : .semibold))
+        .foregroundStyle(active ? .white : DLTheme.ink2)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(active ? DLTheme.scarlet : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+    .buttonStyle(.plain)
   }
 
   private var selectionBar:some View {
-    HStack {
-      let count=marked.count
-      let bytes=marked.values.reduce(UInt64(0)) { $0 &+ $1.size }
-      Text("已选 \(count) 项").fontWeight(.medium)
+    HStack(spacing: 10) {
+      let count = marked.count
+      let bytes = marked.values.reduce(UInt64(0)) { $0 &+ $1.size }
+      Text("已勾选 \(count) 项")
+        .font(.system(size: 13, weight: .bold))
+        .foregroundStyle(DLTheme.ink)
       if count > 0 {
-        Text(ByteCountFormatter.string(fromByteCount:Int64(clamping:bytes),countStyle:.file)).foregroundStyle(.secondary)
-        Button("清空") { marked.removeAll();anchor=nil }.buttonStyle(.link)
-      } else { Text("可跨页选择，按住 ⇧ 连选").foregroundStyle(.secondary) }
-      Spacer()
-      if let copyFeedback {
-        Text(copyFeedback).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(DLTheme.ink2)
+        Button("清空") { marked.removeAll(); anchor = nil }
+          .buttonStyle(.link)
+      } else {
+        Text("可跨页勾选，按住 ⇧ 连续选择")
+          .font(.system(size: 12))
+          .foregroundStyle(DLTheme.ink2)
       }
-      Button(action:copySelectionToClipboard) {
-        Label("复制到剪贴板",systemImage:"doc.on.doc")
-      }.buttonStyle(.bordered).disabled(marked.isEmpty || copyingToClipboard)
-      Button(action:exportSelection) {
-        Label("导出到 Mac…",systemImage:"square.and.arrow.down")
-      }.buttonStyle(.borderedProminent).disabled(marked.isEmpty || choosingFolder)
-    }.padding(.horizontal,14).padding(.vertical,9).background(Color.accentColor.opacity(0.07))
+      Spacer()
+      Button(action: copySelectionToClipboard) {
+        Label("复制原片 (⌘C)", systemImage: "doc.on.doc")
+      }
+      .buttonStyle(DLRaisedKeyStyle(height: 30))
+      .disabled(marked.isEmpty || copyingToClipboard)
+
+      Button(action: exportSelection) {
+        Label("导出到 Mac…", systemImage: "arrow.down.circle.fill")
+      }
+      .buttonStyle(DLScarletPillStyle())
+      .disabled(marked.isEmpty || choosingFolder)
+    }
+    .padding(.horizontal, 22)
+    .padding(.vertical, 10)
+    .background(DLTheme.sidebar)
   }
 
   private func tile(_ item:AlbumItem) -> some View {
-    let checked=marked[item.id] != nil
-    let id=model.generation
-    return Button {choose(item)} label:{
-      VStack(alignment:.leading,spacing:5) {
-        Rectangle().fill(.quaternary).aspectRatio(1,contentMode:.fit)
-          .overlay {
-            if let image=model.images[item.id] {
-              Image(nsImage:image).resizable().scaledToFill()
-            } else if model.attempted.contains(item.id) || model.error != nil {
-              Label("打开原件",systemImage:item.video ? "film":"photo").font(.caption)
-            } else { ProgressView().controlSize(.small) }
-          }
-          .clipShape(RoundedRectangle(cornerRadius:11,style:.continuous))
-          .overlay {
-            RoundedRectangle(cornerRadius:11,style:.continuous)
-              .strokeBorder(checked ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: checked ? 2.5 : 1)
-          }
-          .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
-          .overlay(alignment:.topTrailing) {
-            if selecting {
-              Image(systemName:checked ? "checkmark.circle.fill":"circle")
-                .font(.system(size:20,weight:.medium)).foregroundStyle(checked ? Color.accentColor : Color.white)
-                .background(checked ? Color.white : Color.black.opacity(0.3),in:Circle()).padding(7)
-            }
-          }
-          .overlay(alignment:.bottomTrailing) {
-            if item.video { Image(systemName:"play.fill").foregroundStyle(.white).padding(6).background(.black.opacity(0.65),in:Circle()).padding(6) }
-          }
-        Text(item.name).lineLimit(1).truncationMode(.middle).font(.caption)
-        Text(item.formattedSize).font(.caption2).foregroundStyle(.secondary)
-      }.contentShape(Rectangle())
-    }.buttonStyle(.plain)
-      .accessibilityAddTraits(checked ? .isSelected:[])
-      .help((selecting ? (checked ? "取消选择":"选择") : "打开原件，右键可直接导出")+" · "+item.formattedSize)
-      .contextMenu {
-        if !selecting {
-          Button("复制到剪贴板",systemImage:"doc.on.doc") {copyItemsToClipboard([item])}
-          Button("直接导出到 Mac…",systemImage:"square.and.arrow.down") {exportItems([item])}
-        }
-      }
-      .onScrollVisibilityChange(threshold:0.01) { shown in
-        guard model.generation==id else {return}
-        if shown {visible.insert(item.id)} else {visible.remove(item.id)}
-      }
+    let checked = marked[item.id] != nil
+    let id = model.generation
+    return ADBAlbumThumbTile(
+      item: item,
+      image: model.images[item.id],
+      attempted: model.attempted.contains(item.id) || model.error != nil,
+      selecting: selecting,
+      checked: checked,
+      onTap: { choose(item) },
+      onCopy: { copyItemsToClipboard([item]) },
+      onExport: { exportItems([item]) }
+    )
+    .onScrollVisibilityChange(threshold: 0.01) { shown in
+      guard model.generation == id else { return }
+      if shown { visible.insert(item.id) } else { visible.remove(item.id) }
+    }
   }
 
   @ViewBuilder private var grid:some View {
     if model.loading {
-      ProgressView("正在读取媒体目录…").frame(maxWidth:.infinity,maxHeight:.infinity)
+      ProgressView("正在读取手机相册…")
+        .foregroundStyle(DLTheme.ink2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if model.items.isEmpty {
-      ContentUnavailableView(search.isEmpty ? "没有找到媒体":"没有匹配的文件",systemImage:"photo.stack",
-        description:Text(model.error ?? "请调整相册、类型或文件名。"))
+      ContentUnavailableView(
+        search.isEmpty ? "没有找到照片或视频" : "没有匹配的文件",
+        systemImage: "photo.stack",
+        description: Text(model.error ?? "请调整相册目录、类型筛选或搜索词。")
+      )
     } else {
       ScrollView {
-        LazyVGrid(columns:[GridItem(.adaptive(minimum:125,maximum:195),spacing:10)],spacing:16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 192), spacing: 12)], spacing: 12) {
           ForEach(model.slice) { item in tile(item) }
-        }.padding(14)
-      }.id(model.generation)
+        }
+        .padding(22)
+      }
+      .id(model.generation)
     }
   }
 
   private var footer:some View {
-    HStack {
-      Text("\(model.items.count) 项").monospacedDigit()
-      if let error=model.error { Text(error).foregroundStyle(.orange).lineLimit(1) }
-      else if !model.loading && !model.items.isEmpty {
-        let n=visible.intersection(model.attempted).count
+    HStack(spacing: 10) {
+      Text("共 \(model.items.count) 项")
+        .font(.system(size: 12, weight: .bold, design: .monospaced))
+        .foregroundStyle(DLTheme.ink)
+      if let error = model.error {
+        Text(error).font(.caption).foregroundStyle(DLTheme.apricot).lineLimit(1)
+      } else if !model.loading && !model.items.isEmpty {
+        let n = visible.intersection(model.attempted).count
         if n < visible.count {
-          ProgressView(value:Double(n),total:Double(max(1,visible.count))).frame(width:68)
-          Text("预览 \(n)/\(visible.count)")
-        } else {Text(model.indexing ? "正在读取其余目录…":"点开或导出时传输原件").foregroundStyle(.secondary)}
+          ProgressView(value: Double(n), total: Double(max(1, visible.count))).frame(width: 68)
+          Text("缩略图 \(n)/\(visible.count)").font(.caption.monospacedDigit()).foregroundStyle(DLTheme.ink2)
+        } else {
+          Text(model.indexing ? "正在扫描其余相册目录…" : "悬停可一键复制原片 (⌘C) 或导出")
+            .font(.system(size: 12))
+            .foregroundStyle(DLTheme.ink2)
+        }
       }
       Spacer()
-      Button {model.move(model.page-1)} label:{Image(systemName:"chevron.left")}.disabled(model.page==0)
-      TextField("页",text:$targetPage)
-        .textFieldStyle(.roundedBorder).frame(width:50).multilineTextAlignment(.center)
-        .onSubmit {model.move(max(1,Int(targetPage) ?? (model.page+1))-1);targetPage=String(model.page+1)}
-        .onChange(of:model.page,initial:true) {targetPage=String(model.page+1)}
-        .help("输入页码并回车跳转")
-      Text("/ \(model.pages)").monospacedDigit()
-      Button {model.move(model.page+1)} label:{Image(systemName:"chevron.right")}.disabled(model.page+1>=model.pages)
-    }.font(.callout).padding(12)
+      if model.pages > 1 {
+        HStack(spacing: 6) {
+          Button { model.move(model.page - 1) } label: { Image(systemName: "chevron.left") }
+            .buttonStyle(DLRaisedKeyStyle(height: 26))
+            .disabled(model.page == 0)
+
+          Text("\(model.page + 1) / \(model.pages)")
+            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .foregroundStyle(DLTheme.ink2)
+            .padding(.horizontal, 4)
+
+          Button { model.move(model.page + 1) } label: { Image(systemName: "chevron.right") }
+            .buttonStyle(DLRaisedKeyStyle(height: 26))
+            .disabled(model.page + 1 >= model.pages)
+        }
+      }
+    }
+    .padding(.horizontal, 22)
+    .padding(.vertical, 10)
+    .background(DLTheme.sidebar)
   }
 
   @State private var dismissedWhileSaving = false
   var body:some View {
     VStack(spacing:0) {
       controls
-      Divider()
-      if selecting { selectionBar }
+      Rectangle().fill(DLTheme.hairline).frame(height: 1)
+      if selecting {
+        selectionBar
+        Rectangle().fill(DLTheme.hairline).frame(height: 1)
+      }
       grid
-      Divider()
+      Rectangle().fill(DLTheme.hairline).frame(height: 1)
       footer
     }
+    .background(DLTheme.canvas)
     .task(id:refresh) {await model.reload()}
     .onChange(of:model.generation) { visible.removeAll();anchor=nil }
     .onChange(of:model.folder) {model.filter()}
@@ -732,5 +810,129 @@ private struct BatchExportView:View {
       .interactiveDismissDisabled(!finished)
       .onAppear { if work==nil && !finished { work=Task { await run() } } }
       .onDisappear {work?.cancel()}
+  }
+}
+
+private struct ADBAlbumThumbTile: View {
+  let item: AlbumItem
+  let image: NSImage?
+  let attempted: Bool
+  let selecting: Bool
+  let checked: Bool
+  let onTap: () -> Void
+  let onCopy: () -> Void
+  let onExport: () -> Void
+
+  @State private var hovered = false
+
+  var body: some View {
+    ZStack(alignment: .bottomLeading) {
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(DLTheme.tile)
+        .aspectRatio(1, contentMode: .fit)
+        .overlay {
+          if let image {
+            Image(nsImage: image)
+              .resizable()
+              .scaledToFill()
+          } else if attempted {
+            VStack(spacing: 4) {
+              Image(systemName: item.video ? "film" : "photo")
+                .font(.system(size: 20))
+              Text("点击查看原片")
+                .font(.caption2)
+            }
+            .foregroundStyle(DLTheme.ink2)
+          } else {
+            ProgressView()
+              .controlSize(.small)
+          }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(checked ? DLTheme.scarlet : DLTheme.hairline, lineWidth: checked ? 2.5 : 1)
+        )
+
+      LinearGradient(
+        colors: [.clear, .black.opacity(0.68)],
+        startPoint: .center,
+        endPoint: .bottom
+      )
+      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .allowsHitTesting(false)
+
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 5) {
+          if item.video {
+            Image(systemName: "play.fill")
+              .font(.system(size: 9, weight: .bold))
+              .foregroundStyle(.white)
+              .padding(4)
+              .background(DLTheme.scarlet, in: Circle())
+          }
+          Text(item.name)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+        }
+        Text(item.formattedSize)
+          .font(.system(size: 10, design: .monospaced))
+          .foregroundStyle(.white.opacity(0.75))
+      }
+      .padding(9)
+      .allowsHitTesting(false)
+
+      if selecting {
+        VStack {
+          HStack {
+            Spacer()
+            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+              .font(.system(size: 19, weight: .semibold))
+              .foregroundStyle(checked ? DLTheme.scarlet : .white)
+              .background(checked ? Color.white : Color.black.opacity(0.35), in: Circle())
+          }
+          Spacer()
+        }
+        .padding(8)
+        .allowsHitTesting(false)
+      } else if hovered {
+        VStack {
+          HStack(spacing: 6) {
+            Spacer()
+            Button(action: onCopy) {
+              Image(systemName: "doc.on.doc.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(.black.opacity(0.68), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("复制原片到剪贴板 (⌘C)")
+
+            Button(action: onExport) {
+              Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(DLTheme.scarlet, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("导出原片到 Mac")
+          }
+          Spacer()
+        }
+        .padding(8)
+      }
+    }
+    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .onHover { hovered = $0 }
+    .onTapGesture { onTap() }
+    .contextMenu {
+      if !selecting {
+        Button("复制原片到剪贴板 (⌘C)") { onCopy() }
+        Button("导出原片到 Mac…") { onExport() }
+      }
+    }
   }
 }

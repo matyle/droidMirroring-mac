@@ -11,42 +11,30 @@ extension SyncEntry: @retroactive Identifiable {
   public var id: String { name }
 }
 
-struct DeviceHome:View {
-  @ObservedObject private var wireless=WirelessLink.shared
-  @ObservedObject private var sessions=SessionCoordinator.shared
-  @ObservedObject private var keys=ShortcutMap.shared
-  @EnvironmentObject private var monitor:DeviceMonitor
+struct DeviceHome: View {
+  @ObservedObject private var wireless = WirelessLink.shared
+  @ObservedObject private var sessions = SessionCoordinator.shared
+  @ObservedObject private var keys = ShortcutMap.shared
+  @EnvironmentObject private var monitor: DeviceMonitor
   @Environment(\.openWindow) private var openWindow
   @Environment(\.openSettings) private var openSettings
-  var body:some View {
+
+  var body: some View {
     Group {
-      if let device=sessions.homeDevice {
-        FilesView(viewModel:sessions.browser(for:device).viewModel).id(device.id)
+      if let device = sessions.homeDevice {
+        FilesView(viewModel: sessions.browser(for: device).viewModel).id(device.id)
       } else {
-        ContentUnavailableView {
-          Label("未连接手机",systemImage:"cable.connector")
-        } description:{
-          if sessions.needsUnlock || monitor.devices.contains(where:{$0.state == .unauthorized}) {
-            Text("请解锁手机，并允许这台 Mac 进行调试。")
-          } else if let notice=wireless.message {
-            Text(notice.title+" · "+notice.detail)
-          } else if let issue=wireless.discoveryError {
-            Text(issue)
-          } else if monitor.lastError != nil {
-            Text("ADB 服务暂时不可用，正在尝试恢复。")
-          } else if monitor.devices.contains(where:{$0.state == .offline}) {
-            Text("手机已离线。请检查无线调试和 Wi-Fi，或重新插入数据线。")
-          } else {
-            Text(wireless.automatic ? "打开手机的无线调试并连接同一 Wi-Fi，已配对的手机会自动重连。也可以使用 USB 数据线。" : "用数据线连接手机并开启 USB 调试，或手动连接无线设备。")
-          }
-        } actions:{
-          Button("无线连接…"){openWindow(id:WindowID.pairing)}.buttonStyle(.borderedProminent)
-        }
+        ADBStandbyConsole(
+          needsUnlock: sessions.needsUnlock || monitor.devices.contains(where: { $0.state == .unauthorized }),
+          statusDetail: standbyStatusText,
+          onOpenPairing: { openWindow(id: WindowID.pairing) },
+          onOpenSettings: { openSettings() }
+        )
       }
     }
-    .frame(minWidth:790,minHeight:510)
+    .frame(minWidth: 840, minHeight: 560)
     .toolbar {
-      ToolbarItem(placement:.primaryAction) {
+      ToolbarItem(placement: .primaryAction) {
         Menu {
           Button { openWindow(id: WindowID.pairing) } label: { Label("添加无线设备…", systemImage: "wifi") }
           Button { ShortcutRouter.shared.openShortcutSettings() } label: { Label("快捷键设置…", systemImage: "keyboard") }
@@ -58,53 +46,195 @@ struct DeviceHome:View {
         .help("无线连接、快捷键与设置")
       }
     }
-    .background(ShortcutWindowHook {ShortcutRouter.shared.homeWindow=$0})
-    .onDisappear { if let device=sessions.homeDevice {sessions.browser(for:device).viewModel.selectedShortcut="home"} }
+    .background(ShortcutWindowHook { ShortcutRouter.shared.homeWindow = $0 })
+    .onDisappear {
+      if let device = sessions.homeDevice {
+        sessions.browser(for: device).viewModel.selectedShortcut = "home"
+      }
+    }
     .onAppear {
       ShortcutRouter.shared.showPreferences = { [openSettings] in openSettings() }
       sessions.presentHome = { [openWindow] in
         PhoneStatus.shared.dismiss()
-        openWindow(id:"device-home")
+        openWindow(id: "device-home")
       }
-      PhoneStatus.shared.configure(monitor:monitor,window:openWindow,settings:openSettings)
+      PhoneStatus.shared.configure(monitor: monitor, window: openWindow, settings: openSettings)
     }
+  }
+
+  private var standbyStatusText: String {
+    if sessions.needsUnlock || monitor.devices.contains(where: { $0.state == .unauthorized }) {
+      return "请解锁手机，并在手机弹窗中允许这台 Mac 进行 USB / 无线调试。"
+    } else if let notice = wireless.message {
+      return notice.title + " · " + notice.detail
+    } else if let issue = wireless.discoveryError {
+      return issue
+    } else if monitor.lastError != nil {
+      return "ADB 服务暂时不可用，正在尝试自动恢复。"
+    } else if monitor.devices.contains(where: { $0.state == .offline }) {
+      return "手机投屏通道离线，请检查无线调试与 Wi-Fi，或重新插拔数据线。"
+    } else {
+      return wireless.automatic
+        ? "使用数据线连接手机并开启 USB 调试，或在手机「开发者选项 → 无线调试」开启开关自动重连已配对设备。"
+        : "使用数据线连接手机并开启 USB 调试，或点击右上角配对同一 Wi-Fi 下的无线调试设备。"
+    }
+  }
+}
+
+/// Matte Sculpt × Graphite Cobalt Standby Console shown when no ADB device is connected.
+private struct ADBStandbyConsole: View {
+  let needsUnlock: Bool
+  let statusDetail: String
+  let onOpenPairing: () -> Void
+  let onOpenSettings: () -> Void
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .bottom) {
+          VStack(alignment: .leading, spacing: 4) {
+            DLMonoLabel("DROIDMIRRORING · OPEN-SOURCE ADB WORKBENCH")
+            Text("设备控制台")
+              .font(.system(size: 26, weight: .heavy))
+              .foregroundStyle(DLTheme.ink)
+          }
+          Spacer()
+          Button(action: onOpenSettings) {
+            Label("偏好设置", systemImage: "gearshape")
+          }
+          .buttonStyle(DLRaisedKeyStyle())
+
+          Button(action: onOpenPairing) {
+            Label("无线调试配对", systemImage: "wifi")
+          }
+          .buttonStyle(DLScarletPillStyle())
+        }
+        .padding(.bottom, 4)
+
+        HStack(alignment: .top, spacing: 12) {
+          DLTile {
+            VStack(alignment: .leading, spacing: 16) {
+              VStack(alignment: .leading, spacing: 6) {
+                DLMonoLabel(needsUnlock ? "AUTHORIZATION NEEDED" : "WAITING FOR ANDROID DEVICE")
+                Text(needsUnlock ? "等待手机确认调试授权" : "尚未连接 Android 手机")
+                  .font(.system(size: 23, weight: .heavy))
+                  .foregroundStyle(DLTheme.ink)
+                Text(statusDetail)
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(DLTheme.ink2)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+
+              Spacer(minLength: 4)
+
+              HStack(spacing: 8) {
+                Button(action: onOpenPairing) {
+                  Label("无线连接与配对", systemImage: "wifi")
+                }
+                .buttonStyle(DLScarletPillStyle())
+              }
+            }
+            .frame(minHeight: 156)
+          }
+
+          DLTile(inverted: true) {
+            VStack(alignment: .leading, spacing: 11) {
+              DLMonoLabel("QUICK SETUP · 两种接入方式", color: DLTheme.onInverse2)
+              VStack(alignment: .leading, spacing: 8) {
+                Text("1. USB 有线直连（最低延迟）")
+                  .font(.system(size: 13.5, weight: .bold))
+                  .foregroundStyle(DLTheme.onInverse)
+                Text("在手机「开发者选项」打开 USB 调试，插上数据线并点击允许调试。")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(DLTheme.onInverse2)
+                Text("2. Android 11+ 无线调试")
+                  .font(.system(size: 13.5, weight: .bold))
+                  .foregroundStyle(DLTheme.onInverse)
+                  .padding(.top, 2)
+                Text("同一 Wi-Fi 下开启「无线调试」，用 6 位配对码或二维码完成首次配对。")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(DLTheme.onInverse2)
+              }
+            }
+            .frame(minHeight: 156)
+          }
+        }
+
+        DLTile(padding: 16) {
+          HStack(alignment: .center, spacing: 14) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .fill(DLTheme.raised)
+              .frame(width: 38, height: 38)
+              .overlay(
+                Image(systemName: "waveform.and.mic")
+                  .font(.system(size: 16, weight: .semibold))
+                  .foregroundStyle(DLTheme.scarlet)
+              )
+
+            VStack(alignment: .leading, spacing: 3) {
+              DLMonoLabel("KODAPAD FULL SUITE · 免开发者选项无线外设伴侣", color: DLTheme.apricot)
+              Text("不想开启开发者选项？需要离线语音输入、120Hz 触控板与手机指纹解锁 Mac？")
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(DLTheme.ink)
+              Text("KodaPad 完整版集成免调试扫码直连、本地 GPU Whisper 语音上屏、48kHz 虚拟麦克风、无线触控板、蓝牙指纹解锁与短信验证码自动复制。")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DLTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 10)
+
+            Button("了解 KodaPad") {
+              if let url = URL(string: "https://kodapad.app") {
+                NSWorkspace.shared.open(url)
+              }
+            }
+            .buttonStyle(DLRaisedKeyStyle(height: 32))
+          }
+        }
+      }
+      .padding(26)
+      .frame(maxWidth: 880)
+      .frame(maxWidth: .infinity)
+    }
+    .background(DLTheme.canvas)
   }
 }
 
 @MainActor
 final class FilesWindowController {
-  let viewModel:FilesViewModel
-  init(device:Device) {
-    viewModel=FilesViewModel(device:device)
-    viewModel.selectedShortcut="home"
+  let viewModel: FilesViewModel
+  init(device: Device) {
+    viewModel = FilesViewModel(device: device)
+    viewModel.selectedShortcut = "home"
   }
-  func close() {viewModel.cancelTransfer()}
+  func close() { viewModel.cancelTransfer() }
 
   func openBrowser() {
-    guard ["album","home"].contains(viewModel.selectedShortcut ?? "") else {return}
-    let path=viewModel.currentPath
-    if FilesViewModel.shortcuts.contains(where:{$0.path == path}) {
-      viewModel.selectedShortcut=path
+    guard ["album", "home"].contains(viewModel.selectedShortcut ?? "") else { return }
+    let path = viewModel.currentPath
+    if FilesViewModel.shortcuts.contains(where: { $0.path == path }) {
+      viewModel.selectedShortcut = path
     } else {
-      viewModel.selectedShortcut=nil
-      Task {await viewModel.load()}
+      viewModel.selectedShortcut = nil
+      Task { await viewModel.load() }
     }
   }
 
   func openAlbum() {
-    viewModel.selectedShortcut="album"
+    viewModel.selectedShortcut = "album"
   }
 
-  func uploadToDownloads(_ urls:[URL]) {
-    guard !urls.isEmpty else {return}
-    guard viewModel.transfer == nil else {viewModel.lastError="当前传输尚未结束，请稍后再拖入";return}
-    let path="/sdcard/Download"
+  func uploadToDownloads(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
+    guard viewModel.transfer == nil else { viewModel.lastError = "当前传输尚未结束，请稍后再拖入"; return }
+    let path = "/sdcard/Download"
     if viewModel.currentPath != path {
-      viewModel.entries=[]
-      viewModel.currentPath=path
+      viewModel.entries = []
+      viewModel.currentPath = path
     }
-    viewModel.selectedShortcut=path
-    Task { [viewModel] in await viewModel.upload(localURLs:urls,to:path) }
+    viewModel.selectedShortcut = path
+    Task { [viewModel] in await viewModel.upload(localURLs: urls, to: path) }
   }
 }
 
@@ -112,20 +242,26 @@ final class FilesWindowController {
 
 struct FilesView: View {
   @ObservedObject var viewModel: FilesViewModel
-  @ObservedObject private var sessions=SessionCoordinator.shared
+  @ObservedObject private var sessions = SessionCoordinator.shared
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
+  @AppStorage("mirror.clipboardSync") private var clipboardSync = true
+  @AppStorage("mirror.autoScreenOff") private var autoScreenOff = false
+  @AppStorage("mirror.keepAwake") private var keepAwake = true
   @State private var selection: Set<String> = []
   @State private var sortOrder = [KeyPathComparator(\SyncEntry.name)]
-  @State private var fileSearch=""
+  @State private var fileSearch = ""
+  @State private var typeFilter = "all"
   @State private var showHidden = false
   @AppStorage("files.viewMode") private var viewMode = "list"
-  @State private var tableEntries=[SyncEntry]()
+  @State private var tableEntries = [SyncEntry]()
   @State private var displayedRevision = -1
   @State private var filtering = false
   @State private var renameTarget: SyncEntry?
   @State private var renameText: String = ""
-  @State private var pendingDeletion=[SyncEntry]()
-  @State private var deletionPath=""
-  @State private var confirmDeletion=false
+  @State private var pendingDeletion = [SyncEntry]()
+  @State private var deletionPath = ""
+  @State private var confirmDeletion = false
 
   var body: some View {
     NavigationSplitView(columnVisibility: .constant(.all)) {
@@ -134,40 +270,40 @@ struct FilesView: View {
     } detail: {
       Group {
         if viewModel.selectedShortcut == "home" {
-          VStack(spacing:0) {
+          VStack(spacing: 0) {
             dashboard
-            if viewModel.transfer != nil {statusBar}
+            if viewModel.transfer != nil { statusBar }
           }
         } else if viewModel.selectedShortcut == "album" {
-          VStack(spacing:0) {
-            PhoneAlbum(serial:viewModel.device.id)
-            if viewModel.transfer != nil {statusBar}
+          VStack(spacing: 0) {
+            PhoneAlbum(serial: viewModel.device.id)
+            if viewModel.transfer != nil { statusBar }
           }
+        } else {
+          detail
         }
-        else { detail }
       }
-        .overlay(alignment: .top) {
-          installBanner
-            .padding(.top, 12)
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: viewModel.installState)
-        }
+      .overlay(alignment: .top) {
+        installBanner
+          .padding(.top, 12)
+          .allowsHitTesting(false)
+          .animation(.easeInOut(duration: 0.2), value: viewModel.installState)
+      }
     }
     .navigationTitle("")
-    .task { if !["album","home"].contains(viewModel.selectedShortcut ?? "") { await viewModel.load() } }
-    .onChange(of:viewModel.currentPath) { _,_ in selection.removeAll();fileSearch="" }
-
+    .task { if !["album", "home"].contains(viewModel.selectedShortcut ?? "") { await viewModel.load() } }
+    .onChange(of: viewModel.currentPath) { _, _ in selection.removeAll(); fileSearch = ""; typeFilter = "all" }
     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-      !["album","home"].contains(viewModel.selectedShortcut ?? "") && viewModel.transfer == nil && handleDrop(providers: providers)
+      viewModel.selectedShortcut != "album" && viewModel.transfer == nil && handleDrop(providers: providers)
     }
-    .alert("从手机永久删除所选的 \(pendingDeletion.count) 项？",isPresented:$confirmDeletion) {
-      Button("取消",role:.cancel) {}
-      Button("永久删除",role:.destructive) {
-        let chosen=pendingDeletion, path=deletionPath
-        Task { await viewModel.delete(chosen,in:path) }
+    .alert("从手机永久删除所选的 \(pendingDeletion.count) 项？", isPresented: $confirmDeletion) {
+      Button("取消", role: .cancel) {}
+      Button("永久删除", role: .destructive) {
+        let chosen = pendingDeletion, path = deletionPath
+        Task { await viewModel.delete(chosen, in: path) }
       }
     } message: {
-      let first=pendingDeletion.first?.name ?? ""
+      let first = pendingDeletion.first?.name ?? ""
       Text("“\(first)”\(pendingDeletion.count > 1 ? "等项目" : "")将被删除，文件夹内的内容也会一起删除。此操作不会移到废纸篓。")
     }
     .sheet(item: $renameTarget) { entry in
@@ -196,13 +332,13 @@ struct FilesView: View {
         switch state.phase {
         case .installing:
           ProgressView().controlSize(.small)
-          Text(String(localized: "Installing \(state.filename)…"))
+          Text("正在安装 \(state.filename)…")
         case .succeeded(let pkg):
           Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-          Text(String(localized: "Installed \(pkg ?? state.filename)"))
+          Text("已安装 \(pkg ?? state.filename)")
         case .failed(let message):
           Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-          Text(String(localized: "Install failed: \(message)"))
+          Text("安装失败：\(message)")
             .lineLimit(2)
             .truncationMode(.middle)
         }
@@ -225,331 +361,381 @@ struct FilesView: View {
 
   private func borderColor(for phase: FilesViewModel.InstallState.Phase) -> Color {
     switch phase {
-    case .installing:  return .secondary.opacity(0.3)
-    case .succeeded:   return .green.opacity(0.6)
-    case .failed:      return .red.opacity(0.6)
+    case .installing: return .secondary.opacity(0.3)
+    case .succeeded:  return .green.opacity(0.6)
+    case .failed:     return .red.opacity(0.6)
     }
   }
 
-  private var dashboard:some View {
+  // MARK: Matte Sculpt x Graphite Cobalt Console
+
+  private var dashboard: some View {
     let device = viewModel.device
     let live = sessions.active(for: device.phoneID)
     let working = sessions.busy.contains(device.phoneID)
     let streamSample = live.flatMap { sessions.sample(for: $0.id) }
-    let gridColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
     return ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        // Modern Hero Device Card
-        VStack(alignment: .leading, spacing: 18) {
-          HStack(spacing: 16) {
-            ZStack {
-              RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(
-                  LinearGradient(
-                    colors: [Color(red: 0.09, green: 0.14, blue: 0.25), Color(red: 0.16, green: 0.22, blue: 0.39)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                  )
-                )
-              Circle()
-                .fill(Color(red: 0.18, green: 0.85, blue: 0.72).opacity(0.22))
-                .blur(radius: 12)
-                .frame(width: 44, height: 44)
-              Image(systemName: "iphone.gen3")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(
-                  LinearGradient(
-                    colors: [Color(red: 0.32, green: 0.90, blue: 0.56), Color(red: 0.16, green: 0.84, blue: 0.96)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                  )
-                )
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .bottom) {
+          VStack(alignment: .leading, spacing: 3) {
+            DLMonoLabel("DROIDMIRRORING · \(device.linkName) READY")
+            Text("设备控制台")
+              .font(.system(size: 25, weight: .heavy))
+              .foregroundStyle(DLTheme.ink)
+          }
+          Spacer()
+
+          if sessions.connected.count > 1 {
+            Menu {
+              ForEach(sessions.connected, id: \.id) { route in
+                Button(route.displayTitle + " · " + route.linkName) {
+                  sessions.homeRoute = route.id
+                  sessions.browser(for: route).viewModel.selectedShortcut = "home"
+                }.disabled(route.id == device.id)
+              }
+            } label: {
+              Label("切换链路", systemImage: "arrow.left.arrow.right")
             }
-            .frame(width: 64, height: 64)
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
-            .shadow(color: Color(red: 0.13, green: 0.75, blue: 0.78).opacity(0.22), radius: 12, y: 4)
-
-            VStack(alignment: .leading, spacing: 7) {
-              HStack(spacing: 8) {
-                Text(device.displayTitle)
-                  .font(.system(size: 22, weight: .semibold, design: .rounded))
-                  .lineLimit(1)
-                if device.androidSDK > 0 {
-                  Text("Android API \(device.androidSDK)")
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-                    .foregroundStyle(.secondary)
-                }
-              }
-
-              HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                  Circle().fill(.green).frame(width: 7, height: 7)
-                  Text(device.linkName + " 已连接")
-                }
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(Color.green.opacity(0.13), in: Capsule())
-                .foregroundStyle(.green)
-
-                if let live {
-                  HStack(spacing: 5) {
-                    Image(systemName: "dot.radiowaves.left.and.right").font(.caption2)
-                    if let s = streamSample, s.width > 0 {
-                      Text(String(format: "%@ 投屏中 · %dx%d · %.0f FPS", live.linkName, s.width, s.height, s.fps))
-                        .monospacedDigit()
-                    } else {
-                      Text(live.linkName + " 投屏中")
-                    }
-                  }
-                  .font(.caption.weight(.medium))
-                  .padding(.horizontal, 9)
-                  .padding(.vertical, 3.5)
-                  .background(Color.accentColor.opacity(0.13), in: Capsule())
-                  .foregroundStyle(Color.accentColor)
-                }
-              }
-            }
-
-            Spacer(minLength: 12)
-
-            HStack(spacing: 8) {
-              if sessions.connected.count > 1 {
-                Menu {
-                  ForEach(sessions.connected, id: \.id) { route in
-                    Button(route.displayTitle + " · " + route.linkName) {
-                      sessions.homeRoute = route.id
-                      sessions.browser(for: route).viewModel.selectedShortcut = "home"
-                    }.disabled(route.id == device.id)
-                  }
-                } label: {
-                  Label("切换链路", systemImage: "arrow.left.arrow.right")
-                }
-                .fixedSize()
-                .disabled(viewModel.transfer != nil)
-              }
-
-              Button {
-                Task { await sessions.startMirror(for: device) }
-              } label: {
-                Label(
-                  working ? "连接中…" : live == nil ? "开始投屏" : live?.id == device.id ? "查看投屏" : "切到 " + device.linkName,
-                  systemImage: live == nil ? "play.fill" : "macwindow"
-                )
-                .fontWeight(.medium)
-                .padding(.horizontal, 6)
-              }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.large)
-              .disabled(working)
-            }
+            .fixedSize()
+            .disabled(viewModel.transfer != nil)
           }
 
-          Divider().opacity(0.45)
+          Button {
+            openWindow(id: WindowID.pairing)
+          } label: {
+            Label("无线设备", systemImage: "wifi")
+          }
+          .buttonStyle(DLRaisedKeyStyle())
 
-          // Quick telemetry & capabilities strip
-          HStack(spacing: 16) {
-            statPill(icon: device.transport == .usb ? "cable.connector" : "wifi", label: "传输通道", value: device.linkName)
-            Divider().frame(height: 22).opacity(0.35)
-            statPill(icon: "doc.on.clipboard", label: "剪贴板互通", value: "文字 / 图片 / 文件")
-            Divider().frame(height: 22).opacity(0.35)
-            statPill(icon: "keyboard", label: "输入控制", value: "Mac 键盘 + 触控板")
-            Spacer()
+          Button {
+            Task { await sessions.startMirror(for: device) }
+          } label: {
+            Label(
+              working ? "连接中…" : live == nil ? "开始投屏" : "查看投屏",
+              systemImage: live == nil ? "play.fill" : "macwindow"
+            )
+          }
+          .buttonStyle(DLScarletPillStyle())
+          .disabled(working)
+        }
+        .padding(.bottom, 4)
+
+        // Row 1: Device & Mirror Control + Storage/Album Jump Hub
+        HStack(alignment: .top, spacing: 12) {
+          DLTile {
+            VStack(alignment: .leading, spacing: 18) {
+              HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                  DLMonoLabel(
+                    device.androidSDK > 0
+                      ? "ANDROID API \(device.androidSDK) · \(device.linkName)"
+                      : "\(device.linkName) CONNECTED"
+                  )
+                  Text(device.displayTitle)
+                    .font(.system(size: 24, weight: .heavy))
+                    .foregroundStyle(DLTheme.ink)
+                    .lineLimit(1)
+                  Text(
+                    live != nil
+                      ? (streamSample.map { String(format: "%@ 镜像运行中 · %dx%d", live?.linkName ?? "", $0.width, $0.height) } ?? "镜像窗口运行中")
+                      : "高帧率硬件投屏、相册直拷与文件传输已就绪"
+                  )
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(DLTheme.ink2)
+                  .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if let s = streamSample, s.fps > 0 {
+                  DLNumeralLockup(value: String(format: "%.0f", s.fps), unitTop: "FPS", unitBottom: "LIVE", size: 52)
+                } else if device.androidSDK > 0 {
+                  DLNumeralLockup(value: "\(device.androidSDK)", unitTop: "API", unitBottom: "SDK", size: 48)
+                }
+              }
+
+              Spacer(minLength: 0)
+
+              HStack(spacing: 8) {
+                Button {
+                  Task { await sessions.startMirror(for: device) }
+                } label: {
+                  Label(
+                    working ? "连接中…" : live == nil ? "开始投屏" : "查看投屏",
+                    systemImage: live == nil ? "play.fill" : "macwindow"
+                  )
+                }
+                .buttonStyle(DLScarletPillStyle())
+                .disabled(working)
+
+                if device.supportsFreeform {
+                  Button("桌面模式") {
+                    Task { await sessions.openDesktop(for: device) }
+                  }
+                  .buttonStyle(DLRaisedKeyStyle())
+                }
+
+                Button("手机相机") {
+                  Task { await sessions.openCamera(for: device) }
+                }
+                .buttonStyle(DLRaisedKeyStyle())
+              }
+            }
+            .frame(minHeight: 168)
+          }
+          .frame(maxWidth: .infinity)
+
+          DLTile {
+            VStack(alignment: .leading, spacing: 14) {
+              HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                  DLMonoLabel("STORAGE & MEDIA · /SDCARD")
+                  Text("文件与相册直达")
+                    .font(.system(size: 18, weight: .heavy))
+                    .foregroundStyle(DLTheme.ink)
+                }
+                Spacer()
+                Button {
+                  sessions.browser(for: device).openBrowser()
+                } label: {
+                  DLMonoLabel("BROWSE ›", color: DLTheme.periwinkle)
+                }
+                .buttonStyle(.plain)
+              }
+
+              HStack(spacing: 4) {
+                ForEach(0..<8, id: \.self) { idx in
+                  RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(idx < 3 ? DLTheme.scarlet : (idx < 5 ? DLTheme.periwinkle : DLTheme.mute))
+                    .frame(height: 7)
+                }
+              }
+
+              LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                quickJumpButton(title: "手机相册 (⌘C)", action: { viewModel.selectedShortcut = "album" })
+                quickJumpButton(title: "下载 Download", action: { jumpToFolder("/sdcard/Download") })
+                quickJumpButton(title: "相机原片 DCIM", action: { jumpToFolder("/sdcard/DCIM") })
+                quickJumpButton(title: "文档 Documents", action: { jumpToFolder("/sdcard/Documents") })
+              }
+            }
+            .frame(minHeight: 168)
+          }
+          .frame(maxWidth: .infinity)
+        }
+
+        // Row 2: Dashed Drag-and-Drop APK/File Quick Transfer + Mirror Linkage Controls
+        HStack(alignment: .top, spacing: 12) {
+          DLTile(dashed: true) {
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                DLMonoLabel("QUICK TRANSFER · 拖拽快传")
+                Spacer()
+                DLMonoLabel("APK / FILE", color: DLTheme.apricot)
+              }
+
+              Spacer(minLength: 0)
+
+              VStack(alignment: .leading, spacing: 3) {
+                Text("拖入文件或 APK 安装包")
+                  .font(.system(size: 17, weight: .heavy))
+                  .foregroundStyle(DLTheme.ink)
+                Text("文件直传手机 Download 目录 · APK 自动后台安装")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(DLTheme.ink2)
+                  .lineLimit(1)
+              }
+
+              Spacer(minLength: 0)
+
+              Button("选择文件或 APK…") {
+                chooseFilesForQuickBeam()
+              }
+              .buttonStyle(DLRaisedKeyStyle(height: 28))
+              .disabled(viewModel.transfer != nil)
+            }
+            .frame(minHeight: 132)
+          }
+
+          DLTile {
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                DLMonoLabel("MIRROR LINKAGE · 投屏联动")
+                Spacer()
+                DLMonoLabel(live != nil ? "● MIRRORING" : "STANDBY", color: live != nil ? DLTheme.scarlet : DLTheme.ink3)
+              }
+
+              Spacer(minLength: 0)
+
+              VStack(spacing: 9) {
+                DLLeaderRow(
+                  title: "投屏窗口剪贴板同步",
+                  value: clipboardSync ? "已开启" : "已关闭",
+                  valueColor: clipboardSync ? DLTheme.scarlet : DLTheme.ink2
+                ) {
+                  clipboardSync.toggle()
+                }
+
+                DLLeaderRow(
+                  title: "投屏时自动熄灭手机屏幕",
+                  value: autoScreenOff ? "已开启" : "已关闭",
+                  valueColor: autoScreenOff ? DLTheme.apricot : DLTheme.ink2
+                ) {
+                  autoScreenOff.toggle()
+                  SessionCoordinator.shared.setPhoneScreenPreference(autoScreenOff)
+                }
+
+                DLLeaderRow(
+                  title: "投屏期间保持手机唤醒",
+                  value: keepAwake ? "已开启" : "已关闭",
+                  valueColor: keepAwake ? DLTheme.ink : DLTheme.ink2
+                ) {
+                  keepAwake.toggle()
+                }
+              }
+            }
+            .frame(minHeight: 132)
           }
         }
-        .padding(22)
-        .background(
-          ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-              .fill(Color(nsColor: .controlBackgroundColor))
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-              .fill(
-                LinearGradient(
-                  colors: [Color.accentColor.opacity(0.06), Color.clear],
-                  startPoint: .topLeading,
-                  endPoint: .bottomTrailing
-                )
-              )
-          }
-        )
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
-        .shadow(color: .black.opacity(0.05), radius: 12, y: 4)
 
-        // 2x2 Modern Bento Feature Grid
-        LazyVGrid(columns: gridColumns, spacing: 14) {
-          bentoCard(
-            title: working ? "正在连接…" : live == nil ? "屏幕镜像" : "查看投屏窗口",
-            hint: "在 Mac 上实时操控手机，支持中英文输入与 30 项快捷键",
-            icon: "rectangle.on.rectangle.angled",
-            color: .blue,
-            badge: live != nil ? "运行中" : nil
+        // Row 3: Clean KodaPad Full Suite Ecosystem Referral Plate
+        DLTile(padding: 15) {
+          DLLeaderRow(
+            prefix: "KODAPAD",
+            title: "需要免开发者选项扫码直连、本地 Whisper 语音打字、120Hz 无线触控板与指纹解锁 Mac？",
+            value: "了解完整版 ›",
+            valueColor: DLTheme.periwinkle
           ) {
-            Task { await sessions.startMirror(for: device) }
-          }
-          .disabled(working)
-
-          bentoCard(
-            title: "手机相册",
-            hint: "按需加载缩略图，支持 ⌘C 直接复制原图到剪贴板",
-            icon: "photo.stack.fill",
-            color: .teal,
-            badge: "⌘C 复制"
-          ) {
-            viewModel.selectedShortcut = "album"
-          }
-
-          bentoCard(
-            title: "文件管理",
-            hint: "原生访达风格列表与网格视图，拖拽上传、⌘C 直接复制",
-            icon: "folder.fill",
-            color: .orange,
-            badge: "Finder 风格"
-          ) {
-            sessions.browser(for: device).openBrowser()
-          }
-
-          bentoCard(
-            title: device.supportsFreeform ? "桌面模式" : "手机相机",
-            hint: device.supportsFreeform ? "在 Mac 上以独立窗口运行 Android 桌面" : "将手机镜头投屏到 Mac，支持变焦与闪光灯",
-            icon: device.supportsFreeform ? "macwindow.on.rectangle" : "camera.fill",
-            color: .purple,
-            badge: nil
-          ) {
-            Task {
-              if device.supportsFreeform {
-                await sessions.openDesktop(for: device)
-              } else {
-                await sessions.openCamera(for: device)
-              }
+            if let url = URL(string: "https://kodapad.app") {
+              NSWorkspace.shared.open(url)
             }
           }
         }
       }
-      .padding(28)
-      .frame(maxWidth: 820)
+      .padding(24)
+      .frame(maxWidth: 920)
       .frame(maxWidth: .infinity)
     }
-    .background(Color(nsColor: .windowBackgroundColor))
+    .background(DLTheme.canvas)
   }
 
-  private func statPill(icon: String, label: String, value: String) -> some View {
-    HStack(spacing: 8) {
-      Image(systemName: icon)
-        .font(.callout)
-        .foregroundStyle(Color.accentColor)
-        .frame(width: 24, height: 24)
-        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-      VStack(alignment: .leading, spacing: 1) {
-        Text(label).font(.caption2).foregroundStyle(.secondary)
-        Text(value).font(.caption.weight(.medium)).foregroundStyle(.primary)
+  private func quickJumpButton(title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack {
+        Text(title)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(DLTheme.ink)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(DLTheme.ink3)
       }
+      .padding(.horizontal, 11)
+      .frame(height: 34)
+      .background(DLTheme.raised, in: RoundedRectangle(cornerRadius: DLTheme.chipRadius, style: .continuous))
     }
+    .buttonStyle(.plain)
   }
 
-  private func bentoCard(
-    title: String,
-    hint: String,
-    icon: String,
-    color: Color,
-    badge: String?,
-    perform: @escaping () -> Void
-  ) -> some View {
-    Button(action: perform) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack {
-          Image(systemName: icon)
-            .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: 42, height: 42)
-            .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-          Spacer()
-          if let badge {
-            Text(badge)
-              .font(.caption2.weight(.semibold))
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(color.opacity(0.14), in: Capsule())
-              .foregroundStyle(color)
-          } else {
-            Image(systemName: "arrow.up.right")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.tertiary)
-          }
-        }
-        VStack(alignment: .leading, spacing: 4) {
-          Text(title)
-            .font(.headline)
-            .foregroundStyle(.primary)
-          Text(hint)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
-      .padding(16)
-      .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
-      .contentShape(Rectangle())
+  private func jumpToFolder(_ path: String) {
+    viewModel.selectedShortcut = path
+    Task { await viewModel.go(to: path) }
+  }
+
+  private func chooseFilesForQuickBeam() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = true
+    guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+    let (apks, rest) = panel.urls.reduce(into: ([URL](), [URL]())) { acc, url in
+      let ext = url.pathExtension.lowercased()
+      if ext == "apk" || ext == "xapk" { acc.0.append(url) }
+      else { acc.1.append(url) }
     }
-    .buttonStyle(HomeActionStyle())
-    .accessibilityLabel(title)
+    if !apks.isEmpty {
+      Task { for apk in apks { await viewModel.installAPK(apk) } }
+    }
+    if !rest.isEmpty {
+      sessions.browser(for: viewModel.device).uploadToDownloads(rest)
+    }
   }
 
   // MARK: sidebar
 
   private var sidebar: some View {
-    List(selection: Binding(get:{viewModel.selectedShortcut},set:{if let id=$0 {viewModel.selectedShortcut=id}})) {
-      Section("设备") {
-        HStack(spacing: 10) {
-          ZStack(alignment: .bottomTrailing) {
-            Image(systemName: "iphone.gen3")
-              .font(.system(size: 20, weight: .medium))
-              .foregroundStyle(.tint)
-              .frame(width: 30, height: 30)
-              .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            Circle()
-              .fill(.green)
-              .frame(width: 8, height: 8)
-              .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
-              .offset(x: 2, y: 2)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 6) {
+          DLMonoLabel("已连设备")
+            .padding(.horizontal, 6)
+          HStack(spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+              Image(systemName: "iphone.gen3")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DLTheme.scarlet)
+                .frame(width: 30, height: 30)
+                .background(DLTheme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              Circle()
+                .fill(.green)
+                .frame(width: 8, height: 8)
+                .offset(x: 2, y: 2)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+              Text(viewModel.device.displayTitle)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DLTheme.ink)
+                .lineLimit(1)
+              Text(viewModel.device.linkName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DLTheme.ink2)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+              Task { await sessions.startMirror(for: viewModel.device) }
+            } label: {
+              Image(systemName: sessions.active(for: viewModel.device.phoneID) != nil ? "macwindow" : "play.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(DLTheme.scarlet)
+                .frame(width: 24, height: 24)
+                .background(DLTheme.raised, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("启动或查看投屏")
           }
-          VStack(alignment: .leading, spacing: 2) {
-            Text(viewModel.device.displayTitle)
-              .font(.callout.weight(.semibold))
-              .lineLimit(1)
-            Text(viewModel.device.linkName)
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(.secondary)
-          }
-          Spacer(minLength: 4)
-          Button {
-            Task { await sessions.startMirror(for: viewModel.device) }
-          } label: {
-            Image(systemName: sessions.active(for: viewModel.device.phoneID) != nil ? "macwindow" : "play.fill")
-              .font(.caption)
-          }
-          .buttonStyle(.borderless)
-          .help("投屏")
+          .padding(10)
+          .background(DLTheme.tile, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DLTheme.hairline))
         }
-        .padding(.vertical, 4)
-      }
-      Section("导航") {
-        Label("设备首页",systemImage:"house").tag("home")
-        Label("手机相册", systemImage:"photo.stack").tag("album")
-      }
-      Section("文件传输") {
-        ForEach(FilesViewModel.shortcuts) { sc in
-          Label(sc.name, systemImage: sc.systemImage)
-            .tag(sc.path)
+
+        VStack(alignment: .leading, spacing: 4) {
+          DLMonoLabel("工作台")
+            .padding(.horizontal, 6)
+          KMSidebarRow(title: "设备控制台", symbol: "square.grid.2x2", isSelected: viewModel.selectedShortcut == "home") {
+            viewModel.selectedShortcut = "home"
+          }
+          KMSidebarRow(title: "手机相册", symbol: "photo.stack", isSelected: viewModel.selectedShortcut == "album") {
+            viewModel.selectedShortcut = "album"
+          }
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+          DLMonoLabel("手机存储")
+            .padding(.horizontal, 6)
+          ForEach(FilesViewModel.shortcuts) { sc in
+            KMSidebarRow(title: sc.name, symbol: sc.systemImage, isSelected: viewModel.selectedShortcut == sc.path) {
+              viewModel.selectedShortcut = sc.path
+            }
+          }
         }
       }
+      .padding(12)
     }
-    .listStyle(.sidebar)
+    .background(DLTheme.sidebar)
     .onChange(of: viewModel.selectedShortcut) { _, new in
-      guard let new, new != "album", new != "home" else { return }
+      guard let new, !["album", "home"].contains(new) else { return }
       Task { await viewModel.go(to: new) }
     }
   }
@@ -560,6 +746,10 @@ struct FilesView: View {
     VStack(spacing: 0) {
       topBreadcrumbBar
       Divider().opacity(0.35)
+      if viewModel.currentPath == "/sdcard" && fileSearch.isEmpty {
+        quickAccessStrip
+        Divider().opacity(0.3)
+      }
       if viewMode == "grid" {
         finderGrid
       } else {
@@ -568,20 +758,26 @@ struct FilesView: View {
       Divider().opacity(0.3)
       statusBar
     }
-    .background(Color(nsColor: .windowBackgroundColor))
+    .background(DLTheme.canvas)
     .searchable(text:$fileSearch,placement:.toolbar,prompt:"搜索当前文件夹")
     .onChange(of:fileSearch) {selection.removeAll()}
-    .task(id:Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden)) {
+    .task(id:Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden,typeFilter:typeFilter)) {
       let snapshot=viewModel.entries
-      let request=Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden)
+      let request=Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden,typeFilter:typeFilter)
       filtering=true
       if !request.query.isEmpty {
         do {try await Task.sleep(for:.milliseconds(100))} catch {return}
       }
       let job=Task.detached(priority:.userInitiated) {
         let visible = request.showHidden ? snapshot : snapshot.filter { !$0.name.hasPrefix(".") }
+        let byType: [SyncEntry]
+        switch request.typeFilter {
+        case "dir":  byType = visible.filter(\.isDirectory)
+        case "file": byType = visible.filter { !$0.isDirectory }
+        default:     byType = visible
+        }
         let term=request.query.trimmingCharacters(in:.whitespacesAndNewlines)
-        let match=term.isEmpty ? visible:visible.filter{$0.name.localizedStandardContains(term)}
+        let match=term.isEmpty ? byType:byType.filter{$0.name.localizedStandardContains(term)}
         if Task.isCancelled {return [SyncEntry]()}
         let dirs=match.filter(\.isDirectory).sorted(using:request.order)
         let files=match.filter{!$0.isDirectory}.sorted(using:request.order)
@@ -707,12 +903,12 @@ struct FilesView: View {
               Task { await viewModel.go(to: path) }
             } label: {
               Text(comp == "sdcard" && index == 0 ? "手机存储" : comp)
-                .font(.callout.weight(isLast ? .semibold : .regular))
-                .foregroundStyle(isLast ? Color.primary : Color.secondary)
+                .font(.callout.weight(isLast ? .bold : .regular))
+                .foregroundStyle(isLast ? DLTheme.ink : DLTheme.ink2)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
-                  isLast ? Color.accentColor.opacity(0.12) : Color.clear,
+                  isLast ? DLTheme.raised : Color.clear,
                   in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
             }
@@ -723,31 +919,104 @@ struct FilesView: View {
 
       Spacer(minLength: 8)
 
+      // Compact type filter pills
+      HStack(spacing: 2) {
+        filterPill("全部", id: "all")
+        filterPill("文件夹", id: "dir")
+        filterPill("文件", id: "file")
+      }
+      .padding(2)
+      .background(DLTheme.tile, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DLTheme.hairline))
+
       if !viewModel.isLoading && displayedRevision == viewModel.listRevision {
         HStack(spacing: 6) {
           if folderCount > 0 {
-            Text("\(folderCount) 个文件夹")
+            Text("\(folderCount) 文件夹")
           }
           if folderCount > 0 && fileCount > 0 {
-            Text("·").foregroundStyle(.quaternary)
+            Text("·").foregroundStyle(DLTheme.ink3)
           }
           if fileCount > 0 {
-            Text("\(fileCount) 个文件")
+            Text("\(fileCount) 文件")
           }
           if entries.isEmpty {
             Text("空目录")
           }
         }
         .font(.caption.monospacedDigit())
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DLTheme.ink2)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.045), in: Capsule())
+        .background(DLTheme.tile, in: Capsule())
+      }
+    }
+    .padding(.horizontal, 16)
+    .frame(height: 44)
+    .background(DLTheme.sidebar)
+  }
+
+  private func filterPill(_ title: String, id: String) -> some View {
+    let active = typeFilter == id
+    return Button {
+      withAnimation(.easeOut(duration: 0.12)) { typeFilter = id }
+    } label: {
+      Text(title)
+        .font(.caption.weight(active ? .bold : .medium))
+        .foregroundStyle(active ? .white : DLTheme.ink2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(active ? DLTheme.scarlet : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var quickAccessStrip: some View {
+    let cards: [(title: String, sub: String, path: String, icon: String)] = [
+      ("相机相册", "DCIM", "/sdcard/DCIM", "camera.fill"),
+      ("下载文件", "Download", "/sdcard/Download", "arrow.down.circle.fill"),
+      ("文档资料", "Documents", "/sdcard/Documents", "doc.text.fill"),
+      ("图片截屏", "Pictures", "/sdcard/Pictures", "photo.fill"),
+    ]
+    return HStack(spacing: 10) {
+      ForEach(cards, id: \.path) { card in
+        Button {
+          viewModel.selectedShortcut = card.path
+          Task { await viewModel.go(to: card.path) }
+        } label: {
+          HStack(spacing: 9) {
+            ZStack {
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(DLTheme.raised)
+              Image(systemName: card.icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DLTheme.scarlet)
+            }
+            .frame(width: 30, height: 30)
+
+            VStack(alignment: .leading, spacing: 1) {
+              Text(card.title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(DLTheme.ink)
+                .lineLimit(1)
+              Text(card.sub)
+                .font(.caption2.monospaced())
+                .foregroundStyle(DLTheme.ink2)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
+          .background(DLTheme.tile, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DLTheme.hairline))
+        }
+        .buttonStyle(.plain)
       }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
-    .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+    .background(DLTheme.canvas)
   }
 
   // MARK: modern list
@@ -757,6 +1026,7 @@ struct FilesView: View {
     let order:[KeyPathComparator<SyncEntry>]
     let query:String
     let showHidden:Bool
+    let typeFilter:String
   }
 
   private enum SortColumn {
@@ -807,7 +1077,7 @@ struct FilesView: View {
 
     return ZStack {
       VStack(spacing: 0) {
-        // Clean modern column header (no harsh dividers)
+        // Clean modern column header (fixed 32pt height, zero blank gap)
         HStack(spacing: 12) {
           sortHeaderButton("名称", column: .name, alignment: .leading)
           sortHeaderButton("大小", column: .size, alignment: .trailing)
@@ -1003,17 +1273,23 @@ struct FilesView: View {
             Label("复制", systemImage: "doc.on.doc")
           }
           .keyboardShortcut("c", modifiers: .command)
-          .controlSize(.small)
-          .buttonStyle(.bordered)
+          .buttonStyle(DLRaisedKeyStyle(height: 26))
 
           Button {
             let chosen = viewModel.entries.filter { selection.contains($0.name) }
             Task { await viewModel.download(chosen) }
           } label: {
-            Label("下载到 Mac", systemImage: "arrow.down.circle")
+            HStack(spacing: 4) {
+              Image(systemName: "arrow.down.circle.fill")
+              Text("下载到 Mac")
+            }
+            .font(.system(size: 11.5, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(DLTheme.scarlet))
           }
-          .controlSize(.small)
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.plain)
 
           Button(role: .destructive) {
             pendingDeletion = viewModel.entries.filter { selection.contains($0.name) }
@@ -1022,13 +1298,12 @@ struct FilesView: View {
           } label: {
             Image(systemName: "trash")
           }
-          .controlSize(.small)
-          .buttonStyle(.bordered)
+          .buttonStyle(DLRaisedKeyStyle(height: 26))
           .help("删除所选项目")
         }
       } else if !viewModel.revealURLs.isEmpty {
-        Button("在访达中显示") {NSWorkspace.shared.activateFileViewerSelecting(viewModel.revealURLs)}
-          .controlSize(.small)
+        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting(viewModel.revealURLs) }
+          .buttonStyle(DLRaisedKeyStyle(height: 26))
       }
       if viewModel.transferResult != nil || viewModel.lastError != nil {
         Button {
@@ -1040,14 +1315,14 @@ struct FilesView: View {
       }
       Text(viewModel.currentPath).lineLimit(1).truncationMode(.middle)
         .font(.caption.monospaced())
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(DLTheme.ink2)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(.background.secondary, in: Capsule())
+        .background(DLTheme.raised, in: Capsule())
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
-    .background(.background)
+    .background(DLTheme.sidebar)
   }
 
   // MARK: drop handling
@@ -1306,53 +1581,54 @@ private struct FileListRow: View {
         .foregroundStyle(.secondary)
         .frame(width: 102, alignment: .trailing)
 
-      HStack(spacing: 4) {
-        if isHovered && !transferBusy {
+      HStack(spacing: 5) {
+        if (isHovered || isSelected) && !transferBusy {
           Button(action: onCopy) {
             Image(systemName: "doc.on.doc")
-              .font(.system(size: 11, weight: .medium))
-              .frame(width: 24, height: 24)
-              .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+              .font(.system(size: 11, weight: .semibold))
+              .frame(width: 26, height: 26)
+              .background(DLTheme.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(DLTheme.hairline))
           }
           .buttonStyle(.plain)
-          .foregroundStyle(.secondary)
-          .help("复制到剪贴板")
+          .foregroundStyle(DLTheme.ink)
+          .help("复制到剪贴板 (⌘C)")
 
           Button(action: onDownload) {
-            Image(systemName: "arrow.down.circle")
-              .font(.system(size: 12, weight: .medium))
-              .frame(width: 24, height: 24)
-              .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Image(systemName: "arrow.down.circle.fill")
+              .font(.system(size: 13, weight: .semibold))
+              .frame(width: 26, height: 26)
+              .background(DLTheme.scarlet, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
           }
           .buttonStyle(.plain)
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(.white)
           .help("下载到 Mac")
         } else if entry.isDirectory {
           Spacer(minLength: 0)
           Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.quaternary)
+            .foregroundStyle(DLTheme.ink3)
             .padding(.trailing, 4)
         }
       }
-      .frame(width: 58, alignment: .trailing)
+      .frame(width: 62, alignment: .trailing)
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 6)
     .background(
-      RoundedRectangle(cornerRadius: 9, style: .continuous)
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
         .fill(
           isSelected
-            ? Color.accentColor.opacity(0.16)
+            ? DLTheme.scarlet.opacity(0.14)
             : isHovered
-              ? Color.primary.opacity(0.055)
+              ? DLTheme.tile
               : Color.clear
         )
     )
     .overlay(
-      RoundedRectangle(cornerRadius: 9, style: .continuous)
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
         .strokeBorder(
-          isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
+          isSelected ? DLTheme.scarlet.opacity(0.45) : Color.clear,
           lineWidth: 1
         )
     )
@@ -1407,20 +1683,18 @@ private struct FileGridTile: View {
       RoundedRectangle(cornerRadius: 13, style: .continuous)
         .fill(
           isSelected
-            ? Color.accentColor.opacity(0.16)
+            ? DLTheme.scarlet.opacity(0.14)
             : isHovered
-              ? Color(nsColor: .controlBackgroundColor)
-              : Color(nsColor: .controlBackgroundColor).opacity(0.55)
+              ? DLTheme.raised
+              : DLTheme.tile
         )
     )
     .overlay(
       RoundedRectangle(cornerRadius: 13, style: .continuous)
         .strokeBorder(
           isSelected
-            ? Color.accentColor.opacity(0.45)
-            : isHovered
-              ? Color.primary.opacity(0.14)
-              : Color.primary.opacity(0.06),
+            ? DLTheme.scarlet.opacity(0.55)
+            : DLTheme.hairline,
           lineWidth: isSelected ? 1.25 : 0.75
         )
     )
@@ -1527,5 +1801,46 @@ private struct HomeActionStyle:ButtonStyle {
       .scaleEffect(configuration.isPressed ? 0.99 : 1)
       .animation(.easeOut(duration: 0.14), value: over)
       .onHover { over = $0 }
+  }
+}
+
+private struct KMSidebarRow: View {
+  let title: String
+  let symbol: String
+  let isSelected: Bool
+  let action: () -> Void
+
+  @State private var hovered = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 9) {
+        RoundedRectangle(cornerRadius: 1.5)
+          .fill(isSelected ? DLTheme.scarlet : .clear)
+          .frame(width: 3, height: 15)
+
+        Image(systemName: symbol)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(isSelected ? DLTheme.scarlet : DLTheme.ink2)
+          .frame(width: 18)
+
+        Text(title)
+          .font(.system(size: 13, weight: isSelected ? .bold : .medium))
+          .foregroundStyle(isSelected ? DLTheme.ink : DLTheme.ink2)
+          .lineLimit(1)
+
+        Spacer(minLength: 0)
+      }
+      .padding(.leading, 4)
+      .padding(.trailing, 10)
+      .frame(height: 33)
+      .background(
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+          .fill(isSelected ? DLTheme.tile : (hovered ? DLTheme.tile.opacity(0.55) : .clear))
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovered = $0 }
   }
 }

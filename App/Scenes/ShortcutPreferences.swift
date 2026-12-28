@@ -20,20 +20,25 @@ struct ShortcutPreferences:View {
 
   var body:some View {
     VStack(alignment:.leading,spacing:13) {
-      Text("手机操作仅在投屏窗口生效。点击键位修改，从 ··· 添加备用键或恢复默认。")
-        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+      Text("手机操作仅在投屏窗口生效。点击键位即可重新录制，点右侧 ··· 可添加备用键或恢复默认。")
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(DLTheme.ink2)
+        .fixedSize(horizontal:false,vertical:true)
       HStack(spacing:10) {
         HStack {
-          Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+          Image(systemName:"magnifyingglass").foregroundStyle(DLTheme.ink2)
           TextField("搜索动作或按键",text:$query).textFieldStyle(.plain)
           if !query.isEmpty {
-            Button {query=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
+            Button {query=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(DLTheme.ink2)}
               .buttonStyle(.plain).accessibilityLabel("清空快捷键搜索")
           }
-        }.padding(.horizontal,10).frame(height:30)
-          .background(.primary.opacity(0.065),in:RoundedRectangle(cornerRadius:9))
-        Toggle("已修改",isOn:$customOnly).toggleStyle(.button).controlSize(.regular)
-        Button("导出索引…"){exportIndex()}.help("将当前快捷键和按键写法导出为 Markdown 表格")
+        }.padding(.horizontal,10).frame(height:32)
+          .background(DLTheme.tile,in:RoundedRectangle(cornerRadius:10, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius:10, style: .continuous).strokeBorder(DLTheme.hairline))
+        Toggle("仅看已修改",isOn:$customOnly).toggleStyle(.button).controlSize(.regular)
+        Button("导出索引…"){exportIndex()}
+          .buttonStyle(DLRaisedKeyStyle(height: 30))
+          .help("将当前快捷键和按键写法导出为 Markdown 表格")
       }
       let actions=PhoneAction.allCases.filter {map.matches($0,query:query) && (!customOnly || map.keys($0) != $0.info.keys)}
       if actions.isEmpty {
@@ -46,18 +51,18 @@ struct ShortcutPreferences:View {
               if !items.isEmpty {
                 VStack(alignment:.leading,spacing:7) {
                   HStack {
-                    Text(section.rawValue).font(.headline)
+                    DLMonoLabel(section.rawValue)
                     Spacer()
-                    Text(items[0].scope).font(.caption).foregroundStyle(.secondary)
+                    Text(items[0].scope).font(.caption).foregroundStyle(DLTheme.ink2)
                   }
                   VStack(spacing:0) {
                     ForEach(items) {action in
-                      if action != items.first {Divider().padding(.leading,12)}
+                      if action != items.first {Rectangle().fill(DLTheme.hairline).frame(height:1).padding(.leading,14)}
                       row(action)
                     }
                   }
-                  .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:14))
-                  .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(.primary.opacity(0.07)))
+                  .background(DLTheme.tile,in:RoundedRectangle(cornerRadius:16, style: .continuous))
+                  .overlay(RoundedRectangle(cornerRadius:16, style: .continuous).strokeBorder(DLTheme.hairline))
                 }
               }
             }
@@ -93,7 +98,7 @@ struct ShortcutPreferences:View {
         HStack(spacing:5) {
           Text(action.info.title).fontWeight(.medium)
           if keys != action.info.keys {
-            Circle().fill(Color.accentColor).frame(width:6,height:6).help("已修改").accessibilityLabel("已修改")
+            Circle().fill(DLTheme.scarlet).frame(width:6,height:6).help("已修改").accessibilityLabel("已修改")
           }
         }
         Text(action == .search && !recognizeField ? "仅发送 Android 搜索键。应用不响应时请点页面的搜索框。" : action.info.hint).font(.caption).foregroundStyle(.secondary)
@@ -126,10 +131,12 @@ struct ShortcutPreferences:View {
   private func keyButton(_ action:PhoneAction,_ key:PhoneChord,_ slot:Int)->some View {
     let title="修改"+action.info.title+(slot==0 ? "":"备用键")
     return Button {edit=KeyEdit(action:action,slot:slot)} label:{
-      Text(key.label).font(.system(size:13,weight:.semibold,design:.rounded))
-        .frame(minWidth:37,minHeight:19)
-    }.help(title+"  "+key.automation)
-      .accessibilityLabel(Text(title)).accessibilityValue(Text(key.label))
+      Text(key.label).font(.system(size:12.5,weight:.bold,design:.monospaced))
+        .frame(minWidth:38,minHeight:22)
+    }
+    .buttonStyle(DLRaisedKeyStyle(height: 26))
+    .help(title+"  "+key.automation)
+    .accessibilityLabel(Text(title)).accessibilityValue(Text(key.label))
   }
   private func exportIndex() {
     let panel=NSSavePanel()
