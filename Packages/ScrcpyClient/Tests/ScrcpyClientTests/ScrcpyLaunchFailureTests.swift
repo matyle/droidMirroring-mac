@@ -141,8 +141,17 @@ final class ScrcpyLaunchFailureTests: XCTestCase {
                                             current: ScrcpyOptions(videoCodec: "h264")))
   }
 
-  func test_fallback_audioDisablesAudioOnly() {
-    let next = ScrcpyFallback.nextOptions(after: .audio, current: ScrcpyOptions(videoCodec: "h265", audioEnabled: true))
+  func test_fallback_audioTriesPlaybackSourceBeforeDisablingAudio() {
+    let playback = ScrcpyFallback.nextOptions(after: .audio, current: ScrcpyOptions(videoCodec: "h265", audioEnabled: true))
+    XCTAssertEqual(playback?.audioSource, "playback")
+    XCTAssertEqual(playback?.audioEnabled, true)
+    XCTAssertEqual(playback?.videoCodec, "h265")
+    XCTAssertEqual(playback.flatMap { ScrcpyFallback.nextOptions(after: .audio, current: $0) }?.audioEnabled, false)
+  }
+
+  func test_fallback_audioDisablesAudioOnlyWhenSourceWasChosen() {
+    let current = ScrcpyOptions(videoCodec: "h265", audioEnabled: true, audioSource: "mic")
+    let next = ScrcpyFallback.nextOptions(after: .audio, current: current)
     XCTAssertEqual(next?.audioEnabled, false)
     XCTAssertEqual(next?.videoCodec, "h265")
     XCTAssertNil(ScrcpyFallback.nextOptions(after: .audio, current: ScrcpyOptions(audioEnabled: false)))
@@ -178,8 +187,8 @@ final class ScrcpyLaunchFailureTests: XCTestCase {
           options = next
           failure = repeated
           count += 1
-          XCTAssertLessThanOrEqual(count, 3, "\(first) then \(repeated) did not terminate")
-          if count > 3 { break }
+          XCTAssertLessThanOrEqual(count, 4, "\(first) then \(repeated) did not terminate")
+          if count > 4 { break }
         }
       }
     }

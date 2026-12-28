@@ -180,6 +180,7 @@
 "Click a macOS notification to open that app in the mirror window." = "Click a macOS notification to open that app in the mirror window.";
 "Drop to send to Downloads or install APK" = "Drop to send to Downloads or install APK";
 "Reconnected" = "Reconnected";
+"Phone audio can't be captured — mirroring video only" = "Phone audio can't be captured — mirroring video only";
 "Disconnected — reconnect your phone to resume" = "Disconnected — reconnect your phone to resume";
 
 

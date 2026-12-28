@@ -61,6 +61,25 @@ public struct AudioFrame: Sendable {
   }
 }
 
+/// scrcpy-server sent a "stream disabled" code in place of the audio codec id.
+/// https://github.com/Genymobile/scrcpy/blob/v5.1/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
+public struct AudioDisabledError: LocalizedError, Sendable, Equatable {
+  /// `true`: the audio error is fatal and the whole server exits, video included.
+  /// `false`: the device could not capture audio and video keeps streaming.
+  public let serverStops: Bool
+
+  init?(codecId: UInt32) {
+    guard codecId <= 1 else { return nil }
+    serverStops = codecId == 1
+  }
+
+  public var errorDescription: String? {
+    serverStops
+      ? "scrcpy-server stopped on an audio error"
+      : "scrcpy-server disabled audio: the device could not capture it"
+  }
+}
+
 /// Reads the scrcpy 3.x audio framing protocol off an `NWConnection`.
 /// Usage: call `readCodecHeader()` once to read the 4-byte FourCC, then
 /// loop on `nextFrame()`.
@@ -77,15 +96,7 @@ public actor AudioStream {
   public func readCodecHeader() async throws -> AudioCodec {
     let header = try await readExact(4)
     let fourCC = header.withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
-    // 0: the device could not capture audio and keeps mirroring video only.
-    // 1: audio configuration error; the server is about to exit.
-    // https://github.com/Genymobile/scrcpy/blob/v3.3.4/server/src/main/java/com/genymobile/scrcpy/device/Streamer.java
-    if fourCC == 0 {
-      throw DroidMirroringError.audioUnavailable("scrcpy-server disabled audio: the device could not capture it")
-    }
-    if fourCC == 1 {
-      throw DroidMirroringError.audioUnavailable("scrcpy-server reported an audio configuration error")
-    }
+    if let disabled = AudioDisabledError(codecId: fourCC) { throw disabled }
     guard let codec = AudioCodec.parse(fourCC: fourCC) else {
       throw DroidMirroringError.scrcpyProtocol("unknown audio codec fourCC=0x\(String(fourCC, radix: 16))")
     }

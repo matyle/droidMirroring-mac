@@ -82,14 +82,14 @@ public struct ScrcpyLaunchError: LocalizedError, Sendable {
 public enum ScrcpyFallback {
   /// Options for the next launch attempt after `failure`, or nil when nothing is left to try.
   ///
-  /// Each step only ever moves one way (codec → h264, audio → off, display → 0),
-  /// so repeated calls end after at most three fallbacks.
+  /// Each step only ever moves one way (codec → h264, audio → playback → off, display → 0),
+  /// so repeated calls end after at most four fallbacks.
   public static func nextOptions(after failure: ScrcpyLaunchFailure, current: ScrcpyOptions) -> ScrcpyOptions? {
     switch failure {
     case .videoEncoder(let listed):
       return switchToH264(current, listedCodecs: listed)
     case .audio:
-      return disableAudio(current)
+      return usePlaybackSource(current) ?? disableAudio(current)
     case .display:
       return useDefaultDisplay(current)
     case .unknown:
@@ -107,6 +107,14 @@ public enum ScrcpyFallback {
     var next = options
     next.videoCodec = "h264"
     next.videoEncoder = nil   // a named encoder only serves the codec it was chosen for
+    return next
+  }
+
+  /// Only replaces scrcpy's default source; a source the user picked is not overridden.
+  private static func usePlaybackSource(_ options: ScrcpyOptions) -> ScrcpyOptions? {
+    guard options.audioEnabled, options.audioSource == nil else { return nil }
+    var next = options
+    next.audioSource = "playback"
     return next
   }
 

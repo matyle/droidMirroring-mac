@@ -102,7 +102,27 @@ final class SessionCoordinator: ObservableObject {
   /// Settings a device could not start with, found by `ScrcpyFallback` during this app run.
   private struct LaunchFallback: Equatable {
     var videoCodec: String?
-    var audioDisabled = false
+    var audio: AudioFallback?
+  }
+
+  private struct AudioFallback: Equatable {
+    /// The user's audio settings that failed; the fallback applies only while they are unchanged.
+    let settings: AudioSettings
+    let enabled: Bool
+    let source: String?
+  }
+
+  private struct AudioSettings: Equatable {
+    let output: String
+    let source: String
+
+    static var current: AudioSettings {
+      let defaults = UserDefaults.standard
+      return AudioSettings(
+        output: defaults.string(forKey: "mirror.audioOutput") ?? "mac",
+        source: defaults.string(forKey: "mirror.audioSource") ?? "auto"
+      )
+    }
   }
 
   private var trustedKey = "mirror.trustedDeviceSerials"
@@ -392,6 +412,7 @@ final class SessionCoordinator: ObservableObject {
         guard mirrorWindows[device.id] === controller else {await controller.session.stop(); return}
         PinnedStats.shared.showIfPinned(device)
         rememberFallback(from: requested, to: options, for: device.id)
+        if requested.audioEnabled && !options.audioEnabled { controller.showToast(Self.audioUnavailableText) }
         startActiveDisplayPolling(for: device)
         return
       } catch {
@@ -693,14 +714,14 @@ final class SessionCoordinator: ObservableObject {
     let defaultMaxEdge = isWifi ? 1280 : 0
     let bitrateMbps = (defaults.object(forKey: "mirror.bitrate") as? Int) ?? defaultBitrate
     let maxFps = (defaults.object(forKey: "mirror.maxFps") as? Int) ?? 60
-    let audioOutput = defaults.string(forKey: "mirror.audioOutput") ?? "mac"
-    let rawSource = defaults.string(forKey: "mirror.audioSource") ?? "auto"
+    let audio = AudioSettings.current
     let fallback = launchFallbacks[serial]
-    let wantsAudio = (audioOutput == "mac" || audioOutput == "both") && !(fallback?.audioDisabled ?? false)
-    let wantsDup = audioOutput == "both"
+    let audioFallback = fallback?.audio.flatMap { $0.settings == audio ? $0 : nil }
+    let wantsAudio = (audio.output == "mac" || audio.output == "both") && (audioFallback?.enabled ?? true)
+    let wantsDup = audio.output == "both"
     let resolvedSource: String? = {
       if wantsDup { return "playback" }
-      return rawSource == "auto" ? nil : rawSource
+      return audio.source == "auto" ? audioFallback?.source : audio.source
     }()
 
     return ScrcpyOptions(
@@ -722,15 +743,42 @@ final class SessionCoordinator: ObservableObject {
   private func rememberFallback(from requested: ScrcpyOptions, to used: ScrcpyOptions, for serial: String) {
     var fallback = launchFallbacks[serial] ?? LaunchFallback()
     if used.videoCodec != requested.videoCodec { fallback.videoCodec = used.videoCodec }
-    if requested.audioEnabled && !used.audioEnabled { fallback.audioDisabled = true }
+    if requested.audioEnabled, !used.audioEnabled || used.audioSource != requested.audioSource {
+      fallback.audio = AudioFallback(settings: .current, enabled: used.audioEnabled, source: used.audioSource)
+    }
     if fallback != LaunchFallback() {
       launchFallbacks[serial] = fallback
       log.notice("mirror on \(serial) uses fallback \(Self.describe(used), privacy: .public)")
     }
   }
 
+  private static var audioUnavailableText: String {
+    String(localized: "Phone audio can't be captured — mirroring video only")
+  }
+
+  /// Handles phone audio failing while the picture may already be up: relaunches with the next
+  /// audio fallback, or tells the user there is no sound when none is left.
+  func audioDisabled(in controller: MirrorWindowController, options: ScrcpyOptions, error: AudioDisabledError) async {
+    guard let serial = controller.deviceSerial, mirrorWindows[serial] === controller,
+          let next = ScrcpyFallback.nextOptions(after: .audio, current: options) else { return }
+    rememberFallback(from: options, to: next, for: serial)
+    // The video stream drops too; `reconnectMirror` relaunches with the remembered fallback.
+    if error.serverStops { return }
+    guard next.audioEnabled, !controller.recorder.isRecording else {
+      controller.showToast(Self.audioUnavailableText)
+      return
+    }
+    let phone = controller.phoneID ?? serial
+    while busy.contains(phone) || controller.isRestarting || reconnectingSerials.contains(serial) {
+      try? await Task.sleep(nanoseconds: 200_000_000)
+      guard mirrorWindows[serial] === controller else { return }
+    }
+    controller.isRestarting = true
+    await restartMirror(for: serial)
+  }
+
   private static func describe(_ options: ScrcpyOptions) -> String {
-    "\(options.videoCodec), audio \(options.audioEnabled ? "on" : "off"), display \(options.displayId)"
+    "\(options.videoCodec), audio \(options.audioEnabled ? options.audioSource ?? "on" : "off"), display \(options.displayId)"
   }
 
   private func launchSession(
@@ -912,14 +960,23 @@ final class SessionCoordinator: ObservableObject {
       let device = Device(id: serial, model: await controller.session.deviceName, state: .online)
       controller.isRestarting = true
       await controller.restorePanelBeforeStop(); await controller.session.stop()
+      let options = launchOptions(for: serial, displayId: displayId)
       do {
-        try await launchSession(for: device, options: launchOptions(for: serial, displayId: displayId), into: controller)
+        try await launchSession(for: device, options: options, into: controller)
+        // A drop during the launch is not reported again while this loop runs.
+        guard controller.session.state == .streaming else { continue }
         startActiveDisplayPolling(for: device)
-        controller.showToast(String(localized: "Reconnected"))
+        let lostAudio = launchFallbacks[serial]?.audio.map { $0.settings == .current && !$0.enabled } ?? false
+        controller.showToast(lostAudio ? Self.audioUnavailableText : String(localized: "Reconnected"))
         log.notice("auto-reconnected \(serial) on attempt \(idx + 1)")
         return
       } catch {
         controller.isRestarting = false
+        // `.unknown` is usually the link dropping again, not a setting the phone rejects.
+        if let launchError = error as? ScrcpyLaunchError, launchError.failure != .unknown,
+           let next = ScrcpyFallback.nextOptions(after: launchError.failure, current: options) {
+          rememberFallback(from: options, to: next, for: serial)
+        }
         log.warning("reconnect attempt \(idx + 1) failed for \(serial): \(error.localizedDescription, privacy: .public)")
       }
     }

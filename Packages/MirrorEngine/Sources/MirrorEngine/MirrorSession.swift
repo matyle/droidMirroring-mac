@@ -33,6 +33,9 @@ public final class MirrorSession: @unchecked Sendable {
   public private(set) var audioEnabled: Bool = false
   /// Invoked when the video stream terminates unexpectedly while `.streaming`.
   public var onUnexpectedDisconnect: (@Sendable (String) -> Void)?
+  /// Invoked when the phone's audio could not be started, with the options the session was
+  /// launched with. This can happen after `start` has returned.
+  public var onAudioDisabled: (@Sendable (ScrcpyOptions, AudioDisabledError) -> Void)?
   /// Invoked when scrcpy-server emits a mid-stream session meta packet (e.g.
   /// phone rotation or Flex Virtual Display resize).
   public var onSessionResize: (@Sendable (_ width: UInt32, _ height: UInt32, _ isClientResize: Bool) -> Void)?
@@ -103,7 +106,7 @@ public final class MirrorSession: @unchecked Sendable {
       let aStream = AudioStream(connection: audioConn)
       self.audioStream = aStream
       audioTask = Task.detached { [weak self] in
-        await self?.runAudioLoop(stream: aStream)
+        await self?.runAudioLoop(stream: aStream, options: options)
       }
       audioEnabled = true
     }
@@ -142,12 +145,13 @@ public final class MirrorSession: @unchecked Sendable {
     state = .stopped
   }
 
-  private func runAudioLoop(stream: AudioStream) async {
+  private func runAudioLoop(stream: AudioStream, options: ScrcpyOptions) async {
     let codec: AudioCodec
     do {
       codec = try await stream.readCodecHeader()
     } catch {
       log.error("audio codec header failed: \(error.localizedDescription, privacy: .public)")
+      if let disabled = error as? AudioDisabledError { onAudioDisabled?(options, disabled) }
       return
     }
     let renderer: AudioRenderer
