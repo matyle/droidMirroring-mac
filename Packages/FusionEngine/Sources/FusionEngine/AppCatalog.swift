@@ -45,6 +45,37 @@ public actor AppCatalog {
       .map { InstalledApp(packageName: $0, label: Self.prettify($0), iconPNG: nil) }
   }
 
+  /// Lists all apps with a LAUNCHER activity (both third-party and launchable
+  /// system apps like Settings, Chrome, Files) in a single fast shell call,
+  /// falling back to `listInstalled(serial:)` on OEMs where `query-activities`
+  /// is unavailable or returns empty output.
+  public func listLaunchable(serial: String) async throws -> [InstalledApp] {
+    let cmd = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    if let raw = try? await adb.shell(cmd, serial: serial) {
+      let parsed = Self.parseQueryActivities(raw)
+      if !parsed.isEmpty {
+        return parsed
+      }
+    }
+    return try await listInstalled(serial: serial)
+  }
+
+  static func parseQueryActivities(_ raw: String) -> [InstalledApp] {
+    var seen = Set<String>()
+    for line in raw.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      guard !trimmed.isEmpty,
+            !trimmed.contains(" "),
+            let slash = trimmed.firstIndex(of: "/") else { continue }
+      let pkg = String(trimmed[..<slash])
+      guard !pkg.isEmpty, pkg.contains(".") else { continue }
+      seen.insert(pkg)
+    }
+    return seen
+      .sorted { Self.prettify($0).localizedCaseInsensitiveCompare(Self.prettify($1)) == .orderedAscending }
+      .map { InstalledApp(packageName: $0, label: Self.prettify($0), iconPNG: nil) }
+  }
+
   /// Best-effort label fallback from a package name: take the last segment and
   /// title-case it. `com.android.chrome` → `Chrome`.
   static func prettify(_ packageName: String) -> String {

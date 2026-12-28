@@ -191,6 +191,11 @@ public actor FusionLauncher {
 
   // MARK: app start
 
+  /// Launch `packageName` onto an already-running virtual display.
+  public func launchApp(serial: String, packageName: String, displayId: Int) async throws {
+    try await startApp(serial: serial, packageName: packageName, displayId: displayId)
+  }
+
   /// Push the target app's launcher activity onto the virtual display.
   ///
   /// On Android 14+ (especially Samsung's Z Fold/Z Flip) `monkey --display` is
@@ -202,21 +207,22 @@ public actor FusionLauncher {
   ///   3. Fallback to monkey for ancient devices.
   private func startApp(serial: String, packageName: String, displayId: Int) async throws {
     if let component = try? await resolveLauncherActivity(serial: serial, packageName: packageName) {
-      // --activity-clear-task + --activity-new-task force the requested app to
-      // claim the task stack root on the target display, instead of stacking on
-      // top of whatever the OEM launcher (Samsung One UI desktop, Pixel
-      // taskbar, ...) might have already opened there.
-      let cmd = """
-      am start -W --display \(displayId) \
-      --activity-clear-task --activity-new-task \
-      -n \(component)
-      """
+      // --activity-clear-task brings an already-running app onto the target
+      // virtual display instead of keeping its existing task on display 0.
+      // Note: do NOT pass `--activity-new-task` — Android's `Intent.parseCommandArgs`
+      // does not recognize that flag and throws IllegalArgumentException.
+      let cmd = "am start -W --display \(displayId) --activity-clear-task -n \(component)"
       let out = try await adb.shell(cmd, serial: serial)
-      // `am start` returns nonzero in stdout text like "Error type 3" rather than
-      // a process exit code over the ADB shell; sanity-check the output.
+      // `am start` returns errors in stdout text ("Error type 3", "Exception")
+      // rather than a process exit code over the ADB shell; sanity-check output.
       if !out.contains("Error") && !out.contains("Exception") {
         return
       }
+    }
+    let fallbackCmd = "am start -W --display \(displayId) --activity-clear-task -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \(packageName)"
+    let fallbackOut = try await adb.shell(fallbackCmd, serial: serial)
+    if !fallbackOut.contains("Error") && !fallbackOut.contains("Exception") {
+      return
     }
     let cmd = "monkey --pct-syskeys 0 -p \(packageName) --display \(displayId) 1"
     _ = try await adb.shell(cmd, serial: serial)

@@ -49,6 +49,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   private var controlPump: Task<Void, Never>?
   private var flexResizeWorkItem: DispatchWorkItem?
   private var didClose = false
+  private var appLauncherPopover: NSPopover?
+  private var cachedApps: [InstalledApp] = []
 
   init(appLabel: String) throws {
     let renderer = try MetalFrameRenderer()
@@ -146,6 +148,8 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
 
   func windowWillClose(_ notification: Notification) {
     didClose = true
+    appLauncherPopover?.close()
+    appLauncherPopover = nil
     onClose?()
     onClose = nil
     eventView.uhidMouse?.destroy()
@@ -234,6 +238,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
       self.statusModel.displayId = displayId
       self.statusModel.resolution = "\(Int(initialSize.width))×\(Int(initialSize.height))"
       self.applyDimensions(initialSize)
+      self.window?.toolbar?.validateVisibleItems()
       return true
     }
     if !attached {
@@ -261,6 +266,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   // MARK: NSToolbarDelegate
 
   private enum ToolbarID {
+    static let apps       = NSToolbarItem.Identifier("droidmirroring.fusion.apps")
     static let screenshot = NSToolbarItem.Identifier("droidmirroring.fusion.screenshot")
     static let record     = NSToolbarItem.Identifier("droidmirroring.fusion.record")
     static let pin        = NSToolbarItem.Identifier("droidmirroring.fusion.pin")
@@ -268,7 +274,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [.flexibleSpace, ToolbarID.screenshot, ToolbarID.record, ToolbarID.pin, ToolbarID.more, .flexibleSpace]
+    [.flexibleSpace, ToolbarID.apps, ToolbarID.screenshot, ToolbarID.record, ToolbarID.pin, ToolbarID.more, .flexibleSpace]
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -279,6 +285,7 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
                itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
                willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
     switch itemIdentifier {
+    case ToolbarID.apps:       return makeItem(itemIdentifier, label: String(localized: "Apps"), symbol: "square.grid.2x2", action: #selector(toggleAppLauncher))
     case ToolbarID.screenshot: return makeItem(itemIdentifier, label: "Screenshot", symbol: "camera", action: #selector(takeScreenshot))
     case ToolbarID.record:     return makeItem(itemIdentifier, label: "Record", symbol: "record.circle", action: #selector(toggleRecord))
     case ToolbarID.pin:        return makeItem(itemIdentifier, label: "Pin", symbol: "pin", action: #selector(togglePin))
@@ -322,6 +329,57 @@ final class FusionAppWindowController: NSWindowController, NSToolbarDelegate, NS
 
   @objc private func exitDesktopMode() {
     window?.performClose(nil)
+  }
+
+  @objc private func toggleAppLauncher() {
+    if let popover = appLauncherPopover, popover.isShown {
+      popover.performClose(nil)
+      return
+    }
+    guard let serial = deviceSerial, let displayId = fusion?.virtualDisplayId else { return }
+
+    let popover = NSPopover()
+    popover.behavior = .transient
+    popover.contentSize = NSSize(width: 340, height: 420)
+    let launcherView = DesktopAppLauncherView(
+      serial: serial,
+      initialApps: cachedApps,
+      onAppsLoaded: { [weak self] apps in
+        self?.cachedApps = apps
+      },
+      onLaunch: { [weak self] app in
+        popover.performClose(nil)
+        self?.launchAppInDesktop(app, serial: serial, displayId: displayId)
+      }
+    )
+    popover.contentViewController = NSHostingController(rootView: launcherView)
+    self.appLauncherPopover = popover
+
+    let anchorRect = NSRect(
+      x: eventView.bounds.midX,
+      y: max(0, eventView.bounds.maxY - 6),
+      width: 1,
+      height: 1
+    )
+    popover.show(relativeTo: anchorRect, of: eventView, preferredEdge: .minY)
+  }
+
+  private func launchAppInDesktop(_ app: InstalledApp, serial: String, displayId: Int) {
+    Task {
+      statusModel.transferStatus = String(localized: "Launching \(app.label)…")
+      do {
+        try await SessionCoordinator.shared.launchAppOnVirtualDisplay(
+          serial: serial,
+          packageName: app.packageName,
+          displayId: displayId
+        )
+        statusModel.transferStatus = String(localized: "Launched \(app.label)")
+      } catch {
+        statusModel.transferStatus = String(localized: "Launch failed: \(app.label)")
+      }
+      try? await Task.sleep(nanoseconds: 2_000_000_000)
+      statusModel.transferStatus = nil
+    }
   }
 
   @objc private func takeScreenshot() {
@@ -514,6 +572,10 @@ private struct MirrorViewHost: NSViewRepresentable {
 extension FusionAppWindowController: NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
+    let launchItem = menuItem(String(localized: "Launch App…"), #selector(toggleAppLauncher))
+    launchItem.isEnabled = fusion != nil
+    menu.addItem(launchItem)
+    menu.addItem(.separator())
     menu.addItem(menuItem(String(localized: "Screenshot"), #selector(takeScreenshot)))
     menu.addItem(menuItem(isRecording ? String(localized: "Stop Recording")
                                       : String(localized: "Start Recording"), #selector(toggleRecord)))
@@ -534,6 +596,9 @@ extension FusionAppWindowController: NSMenuDelegate {
 
 extension FusionAppWindowController: NSToolbarItemValidation {
   func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+    if item.itemIdentifier.rawValue == "droidmirroring.fusion.apps" {
+      return fusion != nil
+    }
     if item.itemIdentifier.rawValue == "droidmirroring.fusion.record" {
       item.image = NSImage(
         systemSymbolName: isRecording ? "stop.circle.fill" : "record.circle",
@@ -547,5 +612,146 @@ extension FusionAppWindowController: NSToolbarItemValidation {
       )
     }
     return true
+  }
+}
+
+/// Built-in app launcher popover for Desktop Mode so ROMs without a native
+/// secondary-display launcher (e.g. ColorOS / realme UI) can launch any app
+/// directly onto the virtual display.
+private struct DesktopAppLauncherView: View {
+  let serial: String
+  let onAppsLoaded: ([InstalledApp]) -> Void
+  let onLaunch: (InstalledApp) -> Void
+
+  @State private var apps: [InstalledApp]
+  @State private var loading: Bool
+  @State private var error: String?
+  @State private var search = ""
+
+  init(
+    serial: String,
+    initialApps: [InstalledApp],
+    onAppsLoaded: @escaping ([InstalledApp]) -> Void,
+    onLaunch: @escaping (InstalledApp) -> Void
+  ) {
+    self.serial = serial
+    self.onAppsLoaded = onAppsLoaded
+    self.onLaunch = onLaunch
+    _apps = State(initialValue: initialApps)
+    _loading = State(initialValue: initialApps.isEmpty)
+  }
+
+  private var filtered: [InstalledApp] {
+    guard !search.isEmpty else { return apps }
+    let needle = search.lowercased()
+    return apps.filter {
+      $0.label.lowercased().contains(needle) || $0.packageName.lowercased().contains(needle)
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Text(String(localized: "Apps"))
+          .font(.headline)
+        Spacer()
+        Button {
+          Task { await reload() }
+        } label: {
+          Image(systemName: "arrow.clockwise")
+        }
+        .buttonStyle(.borderless)
+        .disabled(loading)
+        .help(String(localized: "Refresh app list"))
+      }
+      .padding(.horizontal, 12)
+      .padding(.top, 10)
+      .padding(.bottom, 8)
+
+      TextField(String(localized: "Search apps…"), text: $search)
+        .textFieldStyle(.roundedBorder)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+
+      Divider()
+
+      if loading {
+        Spacer()
+        ProgressView(String(localized: "Loading apps…"))
+          .controlSize(.small)
+        Spacer()
+      } else if let error {
+        Spacer()
+        VStack(spacing: 6) {
+          Image(systemName: "exclamationmark.triangle")
+            .foregroundStyle(.secondary)
+          Text(String(localized: "Could not load apps"))
+            .font(.subheadline.weight(.medium))
+          Text(error)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+          Button(String(localized: "Retry")) {
+            Task { await reload() }
+          }
+          .padding(.top, 4)
+        }
+        Spacer()
+      } else if filtered.isEmpty {
+        Spacer()
+        Text(String(localized: "No matching apps"))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        Spacer()
+      } else {
+        List(filtered) { app in
+          Button {
+            onLaunch(app)
+          } label: {
+            HStack(spacing: 8) {
+              Image(systemName: "app.fill")
+                .foregroundStyle(.secondary)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(app.label)
+                  .font(.body)
+                  .lineLimit(1)
+                Text(app.packageName)
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+              }
+              Spacer()
+              Image(systemName: "arrow.up.right.square")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+        .listStyle(.inset)
+      }
+    }
+    .frame(width: 340, height: 420)
+    .task {
+      if apps.isEmpty {
+        await reload()
+      }
+    }
+  }
+
+  private func reload() async {
+    loading = true
+    error = nil
+    do {
+      let catalog = SessionCoordinator.shared.appCatalog()
+      let loaded = try await catalog.listLaunchable(serial: serial)
+      apps = loaded
+      onAppsLoaded(loaded)
+    } catch {
+      self.error = error.localizedDescription
+    }
+    loading = false
   }
 }

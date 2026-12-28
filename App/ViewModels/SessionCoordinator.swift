@@ -75,6 +75,7 @@ final class SessionCoordinator: ObservableObject {
   private var cameraWindows: [String: CameraWindowController] = [:]
   private var freeformActivators: [String: FreeformActivator] = [:]
   private var freeformTokens: [String: ActivationToken] = [:]
+  private var restoringFreeformSerials: Set<String> = []
   private var activePanel: [String: (id: Int, width: Int, height: Int, rotation: Int)] = [:]
   private var pollTasks: [String: Task<Void, Never>] = [:]
   private var autoMirroredSerials: Set<String> = []
@@ -176,6 +177,14 @@ final class SessionCoordinator: ObservableObject {
       filesWindows[serial]?.close()
       filesWindows.removeValue(forKey: serial)
     }
+    for key in Array(fusionWindows.keys) {
+      let serial = String(key.split(separator: "|", maxSplits: 1).first ?? "")
+      if !onlineSerials.contains(serial) {
+        fusionWindows[key]?.close()
+        fusionWindows.removeValue(forKey: key)
+      }
+    }
+    restorePendingFreeformSettings(for: online)
 
     needsUnlock=lostPhone?.blocksUsbWhenLocked == true
     if let homeRoute, !onlineSerials.contains(homeRoute) {self.homeRoute=nil}
@@ -474,6 +483,37 @@ final class SessionCoordinator: ObservableObject {
 
   func appCatalog() -> AppCatalog {
     AppCatalog(adb: adb)
+  }
+
+  /// Restore any leftover freeform global settings persisted from an earlier
+  /// unclean disconnect (e.g. USB cable pulled while Desktop Mode was open).
+  private func restorePendingFreeformSettings(for online: [Device]) {
+    for device in online {
+      let serial = device.id
+      guard !fusionWindows.keys.contains(where: { $0.hasPrefix(serial + "|") }),
+            !restoringFreeformSerials.contains(serial),
+            FreeformSnapshotStore.shared.snapshot(for: serial) != nil else { continue }
+      restoringFreeformSerials.insert(serial)
+      let activator = freeformActivators[serial] ?? FreeformActivator(adb: adb)
+      freeformActivators[serial] = activator
+      Task { [weak self] in
+        let restored = await activator.restorePendingIfNeeded(serial: serial)
+        await MainActor.run {
+          self?.restoringFreeformSerials.remove(serial)
+          if restored {
+            log.notice("Restored pending freeform settings for \(serial)")
+          }
+        }
+      }
+    }
+  }
+
+  /// Launch an installed Android app onto an existing virtual display (e.g.
+  /// the Desktop Mode window's built-in app launcher).
+  func launchAppOnVirtualDisplay(serial: String, packageName: String, displayId: Int) async throws {
+    let resources = try ResourceLocator.scrcpyResources()
+    let launcher = FusionLauncher(adb: adb, scrcpyResources: resources)
+    try await launcher.launchApp(serial: serial, packageName: packageName, displayId: displayId)
   }
 
   /// Open a single Android desktop on a virtual display, no specific app forced.

@@ -192,6 +192,17 @@
 "Pair a wireless device" = "配对无线设备";
 
 /* Desktop mode window — overflow menu */
+"Apps" = "应用";
+"Launch App…" = "启动应用…";
+"Refresh app list" = "刷新应用列表";
+"Search apps…" = "搜索应用…";
+"Loading apps…" = "正在加载应用…";
+"Could not load apps" = "无法加载应用列表";
+"Retry" = "重试";
+"No matching apps" = "没有匹配的应用";
+"Launching %@…" = "正在启动 %@…";
+"Launched %@" = "已启动 %@";
+"Launch failed: %@" = "启动失败：%@";
 "Screenshot" = "截屏";
 "Start Recording" = "开始录屏";
 "Stop Recording" = "停止录屏";
