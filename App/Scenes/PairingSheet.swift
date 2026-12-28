@@ -1,22 +1,16 @@
 import SwiftUI
 import AppKit
 import CoreImage.CIFilterBuiltins
-import CompanionKit
 import DeviceDiscovery
 import SharedModels
 
 struct PairingSheet:View {
   @ObservedObject var link:WirelessLink = .shared
-  @StateObject private var companionBrowser = CompanionBrowser()
-  @StateObject private var pairingServer = CompanionPairingServer()
   @Environment(\.dismiss) private var dismiss
   enum Mode:String,CaseIterable {
-    case companion="免调试伴侣", nearby="附近设备", pair="配对码", qr="ADB 二维码", manual="手动连接"
+    case nearby="附近设备", pair="配对码", qr="二维码", manual="手动连接"
   }
   @State var mode:Mode = .nearby
-  @State private var companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
-  @State private var copiedPairLink = false
-  private let trustStore = CompanionTrustStore()
   @State private var selection:String?
   @State var input=""
   @State private var code=""
@@ -50,16 +44,6 @@ struct PairingSheet:View {
     return nil
   }
   private var defaultNotice:WirelessLink.Notice {
-
-    if mode == .companion {
-      if let paired = pairingServer.lastPaired {
-        return .init(.success, "已配对 \(paired.name)", "同一 Wi-Fi 下已建立免调试伴侣连接，可互通剪贴板与相册。")
-      }
-      if !companionBrowser.endpoints.isEmpty {
-        return .init(.success, "发现 \(companionBrowser.endpoints.count) 台免调试伴侣设备", "同一 Wi-Fi 下已自动发现，无需开启开发者选项。")
-      }
-      return .init(.info, "免调试伴侣模式（同一 Wi-Fi）", "在手机上安装并打开 DroidMirroring Companion，输入右侧地址与配对码即可免调试连接。")
-    }
     if let d=link.online.first,mode == .nearby {
       return .init(.success,"无线调试已连接",d.displayTitle+" · "+link.address(d))
     }
@@ -93,7 +77,7 @@ struct PairingSheet:View {
                 startPoint: .topLeading, endPoint: .bottomTrailing
               )
             )
-          Image(systemName: mode == .companion ? "sparkles" : "wifi")
+          Image(systemName: "wifi")
             .font(.system(size:19,weight:.semibold))
             .foregroundStyle(
               LinearGradient(
@@ -107,15 +91,13 @@ struct PairingSheet:View {
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
 
         VStack(alignment:.leading,spacing:3) {
-          Text(mode == .companion ? "免调试互联（Companion）" : "无线连接 Android 手机").font(.title3.bold())
-          Text(mode == .companion ? "无需开发者选项 · 同一 Wi-Fi 扫码即连" : "设置 → 开发者选项 → 无线调试").font(.callout).foregroundStyle(.secondary)
+          Text("无线连接 Android 手机").font(.title3.bold())
+          Text("设置 → 开发者选项 → 无线调试").font(.callout).foregroundStyle(.secondary)
         }
         Spacer()
         Button {
           link.refresh()
           scanned = false
-          companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
-          pairingServer.updateToken(companionToken)
         } label:{Label("刷新",systemImage:"arrow.clockwise")}
           .disabled(link.busy).help("重新查找附近的无线设备")
       }.padding(.bottom,16)
@@ -132,7 +114,6 @@ struct PairingSheet:View {
       ScrollView {
         VStack(alignment:.leading,spacing:15) {
           switch mode {
-          case .companion: companionView
           case .nearby:nearby
           case .manual:manual
           case .pair:pairingView
@@ -158,17 +139,11 @@ struct PairingSheet:View {
     }
     .onChange(of:link.busy) {_,busy in if !busy {code=""}}
     .onAppear {
-      companionBrowser.start()
-      pairingServer.onClipboardReceived = { text in
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-      }
-      pairingServer.start(token: companionToken)
       if let host=link.pairedHost,link.online.isEmpty {mode = .manual;firstTime=false;input=host+":"}
     }
-    .onDisappear {companionBrowser.stop();pairingServer.stop();code="";regenerate()}
+    .onDisappear {code="";regenerate()}
   }
+
   private var nearby:some View {
     VStack(alignment:.leading,spacing:12) {
       Toggle("自动重连已配对的手机",isOn:$link.automatic).toggleStyle(.switch)
@@ -182,7 +157,7 @@ struct PairingSheet:View {
             Button("首次配对"){mode = .pair}.buttonStyle(.borderedProminent)
             Button("输入 IP 和端口"){mode = .manual}
           }.padding(.top,5)
-        }.frame(maxWidth:.infinity,minHeight:162)
+        }.frame(maxWidth:.infinity,minHeight:136)
       } else {
         ForEach(link.online) { d in
           row(d.displayTitle,link.address(d)) {
@@ -197,138 +172,34 @@ struct PairingSheet:View {
         Text("手机重新开启无线调试后端口可能改变，应用会自动查找最新地址。")
           .font(.callout).foregroundStyle(.secondary)
       }
-    }
-  }
-  private var companionView: some View {
-    let localIP = Self.localWiFiIPv4() ?? "127.0.0.1"
-    let port = pairingServer.listeningPort > 0 ? pairingServer.listeningPort : 54321
-    let qrPayload = CompanionPairingQR(
-      host: localIP,
-      port: port,
-      token: companionToken,
-      fingerprint: trustStore.localFingerprint(),
-      macName: Host.current().localizedName ?? "Mac"
-    )
-    return VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .top, spacing: 18) {
-        makeQRImage(from: qrPayload.uri)
-          .interpolation(.none)
-          .resizable()
-          .scaledToFit()
-          .frame(width: 164, height: 164)
-          .padding(10)
-          .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-          .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
 
-        VStack(alignment: .leading, spacing: 9) {
-          Text("一次配对，免开发者选项互通")
-            .font(.headline)
-          Text("手机安装 DroidMirroring Companion 后，在同一 Wi-Fi 下输入下方地址与 6 位配对码（或扫码）即可直连。")
-            .font(.callout)
+      // Clean introduction card for KodaPad Full / Store Companion Suite
+      HStack(alignment: .center, spacing: 12) {
+        Image(systemName: "waveform.and.mic")
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(Color.accentColor)
+          .frame(width: 34, height: 34)
+          .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        VStack(alignment: .leading, spacing: 2) {
+          Text("不想开启开发者选项？需要离线语音输入、无线触控板与指纹解锁 Mac？")
+            .font(.caption.weight(.semibold))
+          Text("KodaPad 完整版支持免调试扫码直连、本地 Whisper 语音、120Hz 触控板、蓝牙指纹解锁与相册 ⌘C 直拷。")
+            .font(.caption2)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-
-          HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Mac 地址与端口").font(.caption2).foregroundStyle(.secondary)
-              Text("\(localIP):\(port)")
-                .font(.callout.monospaced().weight(.medium))
-                .textSelection(.enabled)
-            }
-            Divider().frame(height: 24)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("6 位配对码").font(.caption2).foregroundStyle(.secondary)
-              Text(companionToken)
-                .font(.callout.monospaced().weight(.bold))
-                .foregroundStyle(Color.accentColor)
-                .textSelection(.enabled)
-            }
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-          HStack(spacing: 8) {
-            Button {
-              if let url = URL(string: "https://github.com/matyle/droidMirroring-mac/releases/latest") {
-                NSWorkspace.shared.open(url)
-              }
-            } label: {
-              Label("下载伴侣 APK", systemImage: "arrow.down.circle")
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-
-            Button {
-              let pb = NSPasteboard.general
-              pb.clearContents()
-              pb.setString(qrPayload.uri, forType: .string)
-              copiedPairLink = true
-              Task {
-                try? await Task.sleep(for: .seconds(2))
-                copiedPairLink = false
-              }
-            } label: {
-              Label(copiedPairLink ? "已复制" : "复制配对链接", systemImage: copiedPairLink ? "checkmark" : "doc.on.doc")
-            }
-            .controlSize(.small)
-
-            Button("刷新码") {
-              companionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
-              pairingServer.updateToken(companionToken)
-            }
-            .controlSize(.small)
+        }
+        Spacer(minLength: 8)
+        Button("了解 KodaPad") {
+          if let url = URL(string: "https://kodapad.app") {
+            NSWorkspace.shared.open(url)
           }
         }
+        .controlSize(.small)
       }
-      .padding(16)
-      .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-
-      if !companionBrowser.endpoints.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("已发现的伴侣设备").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-          ForEach(companionBrowser.endpoints) { ep in
-            row(ep.name, "\(ep.host):\(ep.port)") {
-              Label("局域网在线", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
-            }
-          }
-        }
-      }
+      .padding(12)
+      .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
-  }
-
-  private static func localWiFiIPv4() -> String? {
-    var ifaddr: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
-    defer { freeifaddrs(ifaddr) }
-    var ptr: UnsafeMutablePointer<ifaddrs>? = first
-    while let cur = ptr {
-      let flags = Int32(cur.pointee.ifa_flags)
-      if (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
-         let addr = cur.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
-        let name = String(cString: cur.pointee.ifa_name)
-        if name.hasPrefix("en") {
-          var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-          if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-            return String(cString: host)
-          }
-        }
-      }
-      ptr = cur.pointee.ifa_next
-    }
-    return nil
-  }
-
-  private func makeQRImage(from string: String) -> Image {
-    let filter = CIFilter.qrCodeGenerator()
-    filter.message = Data(string.utf8)
-    filter.correctionLevel = "M"
-    guard let result = filter.outputImage, let cg = Self.qrContext.createCGImage(result, from: result.extent) else {
-      return Image(systemName: "qrcode")
-    }
-    return Image(nsImage: NSImage(cgImage: cg, size: .zero))
   }
 
   private func row<C:View>(_ name:String,_ subtitle:String,@ViewBuilder control:()->C)->some View {

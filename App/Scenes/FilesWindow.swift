@@ -558,17 +558,17 @@ struct FilesView: View {
 
   private var detail: some View {
     VStack(spacing: 0) {
+      topBreadcrumbBar
+      Divider().opacity(0.35)
       if viewMode == "grid" {
         finderGrid
       } else {
-        table
+        modernList
       }
       Divider().opacity(0.3)
-      pathBar
-      Divider().opacity(0.25)
       statusBar
     }
-    .background(Color(nsColor: .textBackgroundColor))
+    .background(Color(nsColor: .windowBackgroundColor))
     .searchable(text:$fileSearch,placement:.toolbar,prompt:"搜索当前文件夹")
     .onChange(of:fileSearch) {selection.removeAll()}
     .task(id:Listing(revision:viewModel.listRevision,order:sortOrder,query:fileSearch,showHidden:showHidden)) {
@@ -669,40 +669,88 @@ struct FilesView: View {
     }
   }
 
-  // MARK: path bar
+  // MARK: top breadcrumb bar
 
-  private var pathBar: some View {
-    HStack(spacing: 4) {
-      Button { Task { await viewModel.go(to: "/") } } label: {
-        Image(systemName: "macwindow")
-          .font(.callout)
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(.secondary)
-      .help("Root")
+  private var topBreadcrumbBar: some View {
+    let entries = displayedRevision == viewModel.listRevision ? tableEntries : []
+    let folderCount = entries.filter(\.isDirectory).count
+    let fileCount = entries.count - folderCount
 
-      ForEach(Array(viewModel.pathComponents.enumerated()), id: \.offset) { index, comp in
-        Image(systemName: "chevron.right")
-          .font(.caption2.weight(.semibold))
-          .foregroundStyle(.tertiary)
-        Button(comp) {
-          let path = "/" + viewModel.pathComponents.prefix(index + 1).joined(separator: "/")
-          Task { await viewModel.go(to: path) }
+    return HStack(spacing: 8) {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 4) {
+          Button { Task { await viewModel.go(to: "/") } } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "internaldrive.fill")
+                .font(.caption)
+              if viewModel.pathComponents.isEmpty {
+                Text("根目录")
+                  .font(.callout.weight(.semibold))
+              }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .help("根目录")
+
+          ForEach(Array(viewModel.pathComponents.enumerated()), id: \.offset) { index, comp in
+            let isLast = index == viewModel.pathComponents.count - 1
+            Image(systemName: "chevron.right")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(.quaternary)
+
+            Button {
+              let path = "/" + viewModel.pathComponents.prefix(index + 1).joined(separator: "/")
+              Task { await viewModel.go(to: path) }
+            } label: {
+              Text(comp == "sdcard" && index == 0 ? "手机存储" : comp)
+                .font(.callout.weight(isLast ? .semibold : .regular))
+                .foregroundStyle(isLast ? Color.primary : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                  isLast ? Color.accentColor.opacity(0.12) : Color.clear,
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+          }
         }
-        .buttonStyle(.plain)
-        .fontWeight(index == viewModel.pathComponents.count - 1 ? .semibold : .regular)
-        .foregroundStyle(
-          index == viewModel.pathComponents.count - 1 ? Color.primary : Color.secondary
-        )
       }
-      Spacer()
+
+      Spacer(minLength: 8)
+
+      if !viewModel.isLoading && displayedRevision == viewModel.listRevision {
+        HStack(spacing: 6) {
+          if folderCount > 0 {
+            Text("\(folderCount) 个文件夹")
+          }
+          if folderCount > 0 && fileCount > 0 {
+            Text("·").foregroundStyle(.quaternary)
+          }
+          if fileCount > 0 {
+            Text("\(fileCount) 个文件")
+          }
+          if entries.isEmpty {
+            Text("空目录")
+          }
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.045), in: Capsule())
+      }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
-    .font(.callout)
+    .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
   }
 
-  // MARK: table
+  // MARK: modern list
 
   private struct Listing:Equatable {
     let revision:Int
@@ -711,136 +759,186 @@ struct FilesView: View {
     let showHidden:Bool
   }
 
-  private var table: some View {
-    ZStack {
-      Table(displayedRevision==viewModel.listRevision ? tableEntries : [], selection: $selection, sortOrder: $sortOrder) {
-        TableColumn("名称", value: \.name) { entry in
-          HStack(spacing: 9) {
-            FileIcon(entry: entry).frame(width: 20, height: 20)
-            Text(entry.name)
-              .lineLimit(1)
-              .truncationMode(.middle)
+  private enum SortColumn {
+    case name, size, mtime
+  }
+
+  private var activeSortColumn: SortColumn {
+    guard let first = sortOrder.first else { return .name }
+    if first.keyPath == \SyncEntry.size { return .size }
+    if first.keyPath == \SyncEntry.mtime { return .mtime }
+    return .name
+  }
+
+  private var isSortAscending: Bool {
+    sortOrder.first?.order != .reverse
+  }
+
+  private func toggleSort(_ col: SortColumn) {
+    let nextOrder: SortOrder = (activeSortColumn == col && isSortAscending) ? .reverse : .forward
+    switch col {
+    case .name:  sortOrder = [KeyPathComparator(\SyncEntry.name, order: nextOrder)]
+    case .size:  sortOrder = [KeyPathComparator(\SyncEntry.size, order: nextOrder)]
+    case .mtime: sortOrder = [KeyPathComparator(\SyncEntry.mtime, order: nextOrder)]
+    }
+  }
+
+  private func sortHeaderButton(_ title: String, column: SortColumn, alignment: Alignment = .leading) -> some View {
+    Button { toggleSort(column) } label: {
+      HStack(spacing: 4) {
+        if alignment == .trailing { Spacer(minLength: 0) }
+        Text(title)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(activeSortColumn == column ? Color.primary : Color.secondary)
+        if activeSortColumn == column {
+          Image(systemName: isSortAscending ? "chevron.up" : "chevron.down")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(Color.accentColor)
+        }
+        if alignment == .leading { Spacer(minLength: 0) }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var modernList: some View {
+    let rows = displayedRevision == viewModel.listRevision ? tableEntries : []
+
+    return ZStack {
+      VStack(spacing: 0) {
+        // Clean modern column header (no harsh dividers)
+        HStack(spacing: 12) {
+          sortHeaderButton("名称", column: .name, alignment: .leading)
+          sortHeaderButton("大小", column: .size, alignment: .trailing)
+            .frame(width: 82)
+          sortHeaderButton("修改时间", column: .mtime, alignment: .trailing)
+            .frame(width: 102)
+          Spacer().frame(width: 62, height: 1)
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 32)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.28))
+
+        Divider().opacity(0.25)
+
+        ScrollView {
+          LazyVStack(spacing: 3) {
+            ForEach(rows) { entry in
+              FileListRow(
+                entry: entry,
+                isSelected: selection.contains(entry.name),
+                formattedSize: entry.isDirectory ? "—" : formatBytes(entry.size),
+                formattedDate: Date(timeIntervalSince1970: TimeInterval(entry.mtime))
+                  .formatted(.relative(presentation: .named)),
+                transferBusy: viewModel.transfer != nil,
+                onSelect: { isCommand in
+                  if isCommand {
+                    if selection.contains(entry.name) { selection.remove(entry.name) }
+                    else { selection.insert(entry.name) }
+                  } else {
+                    selection = [entry.name]
+                  }
+                },
+                onOpen: {
+                  Task {
+                    if entry.isDirectory { await viewModel.enter(entry) }
+                    else if viewModel.transfer == nil { await viewModel.download([entry]) }
+                  }
+                },
+                onCopy: {
+                  Task { await viewModel.copyToClipboard([entry]) }
+                },
+                onDownload: {
+                  Task { await viewModel.download([entry]) }
+                }
+              )
+              .contextMenu {
+                rowContextMenu(for: entry)
+              }
+            }
           }
-          .padding(.vertical, 2)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
         }
-        .width(min: 220, ideal: 380)
-
-        TableColumn("大小", value: \.size) { entry in
-          Text(entry.isDirectory ? "—" : formatBytes(entry.size))
-            .font(.callout.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .width(min: 72, ideal: 88, max: 110)
-
-        TableColumn("修改时间", value: \.mtime) { entry in
-          Text(Date(timeIntervalSince1970: TimeInterval(entry.mtime))
-                .formatted(.relative(presentation: .named)))
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        .width(min: 90, ideal: 115, max: 140)
+        .onTapGesture { selection.removeAll() }
       }
-      .tableStyle(.inset(alternatesRowBackgrounds: true))
       .disabled(filtering && !fileSearch.isEmpty)
-      .contextMenu(forSelectionType: String.self) { items in
-        if items.count == 1, let name = items.first,
-           let entry = viewModel.entries.first(where: { $0.name == name }) {
-          Button("重命名…") {
-            renameTarget = entry
-            renameText = entry.name
-          }.disabled(viewModel.transfer != nil)
-          Divider()
-        }
-        Button("复制到剪贴板") {
-          let chosen = viewModel.entries.filter { items.contains($0.name) }
-          Task { await viewModel.copyToClipboard(chosen) }
-        }.disabled(viewModel.transfer != nil)
-        Button("下载到 Mac") {
-          let chosen = viewModel.entries.filter { items.contains($0.name) }
-          Task { await viewModel.download(chosen) }
-        }.disabled(viewModel.transfer != nil)
-        Divider()
-        Button("删除", role: .destructive) {
-          pendingDeletion=viewModel.entries.filter { items.contains($0.name) }
-          deletionPath=viewModel.currentPath
-          confirmDeletion = !pendingDeletion.isEmpty
-        }.disabled(viewModel.transfer != nil)
-      } primaryAction: { items in
-        guard let name = items.first,
-              let entry = viewModel.entries.first(where: { $0.name == name }) else { return }
-        Task {
-          if entry.isDirectory { await viewModel.enter(entry) }
-          else if viewModel.transfer==nil { await viewModel.download([entry]) }
-        }
-      }
 
       if viewModel.isLoading || (filtering && displayedRevision != viewModel.listRevision) {
         VStack(spacing: 8) {
           ProgressView().controlSize(.regular)
-          Text("Loading…").font(.callout).foregroundStyle(.secondary)
+          Text("正在加载…").font(.callout).foregroundStyle(.secondary)
         }
       } else if !fileSearch.isEmpty && tableEntries.isEmpty && !filtering {
-        ContentUnavailableView("没有匹配的文件",systemImage:"magnifyingglass",description:Text("请更换关键词或切换文件夹。"))
+        ContentUnavailableView("没有匹配的文件", systemImage: "magnifyingglass", description: Text("请更换关键词或切换文件夹。"))
       } else if viewModel.entries.isEmpty {
         ContentUnavailableView(
-          "Empty Folder",
+          "空文件夹",
           systemImage: "tray",
-          description: Text("Drag files here to upload, or pick a different folder.")
+          description: Text("将文件或文件夹拖入此处即可上传到手机。")
         )
       }
     }
   }
 
+  @ViewBuilder
+  private func rowContextMenu(for entry: SyncEntry) -> some View {
+    let targetItems: [SyncEntry] = selection.contains(entry.name) && selection.count > 1
+      ? viewModel.entries.filter { selection.contains($0.name) }
+      : [entry]
+
+    if targetItems.count == 1 {
+      Button("重命名…") {
+        renameTarget = entry
+        renameText = entry.name
+      }.disabled(viewModel.transfer != nil)
+      Divider()
+    }
+    Button("复制到剪贴板") {
+      Task { await viewModel.copyToClipboard(targetItems) }
+    }.disabled(viewModel.transfer != nil)
+    Button("下载到 Mac") {
+      Task { await viewModel.download(targetItems) }
+    }.disabled(viewModel.transfer != nil)
+    Divider()
+    Button("删除", role: .destructive) {
+      pendingDeletion = targetItems
+      deletionPath = viewModel.currentPath
+      confirmDeletion = !pendingDeletion.isEmpty
+    }.disabled(viewModel.transfer != nil)
+  }
+
   private var finderGrid: some View {
-    ZStack {
+    let rows = displayedRevision == viewModel.listRevision ? tableEntries : []
+
+    return ZStack {
       ScrollView {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 102, maximum: 120), spacing: 14)], spacing: 18) {
-          ForEach(displayedRevision == viewModel.listRevision ? tableEntries : []) { entry in
-            let isSelected = selection.contains(entry.name)
-            VStack(spacing: 6) {
-              FileIcon(entry: entry)
-                .frame(width: 54, height: 54)
-                .padding(6)
-                .background(
-                  isSelected ? Color.accentColor.opacity(0.14) : Color.clear,
-                  in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-              Text(entry.name)
-                .font(.caption)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .truncationMode(.middle)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .background(isSelected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            }
-            .frame(width: 102, alignment: .top)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-              Task {
-                if entry.isDirectory { await viewModel.enter(entry) }
-                else if viewModel.transfer == nil { await viewModel.download([entry]) }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118, maximum: 136), spacing: 14)], spacing: 14) {
+          ForEach(rows) { entry in
+            FileGridTile(
+              entry: entry,
+              isSelected: selection.contains(entry.name),
+              subtitle: entry.isDirectory
+                ? (ModernFileStyle.badge(for: entry) ?? "文件夹")
+                : formatBytes(entry.size),
+              onSelect: { isCommand in
+                if isCommand {
+                  if selection.contains(entry.name) { selection.remove(entry.name) }
+                  else { selection.insert(entry.name) }
+                } else {
+                  selection = [entry.name]
+                }
+              },
+              onOpen: {
+                Task {
+                  if entry.isDirectory { await viewModel.enter(entry) }
+                  else if viewModel.transfer == nil { await viewModel.download([entry]) }
+                }
               }
-            }
-            .onTapGesture(count: 1) {
-              if NSEvent.modifierFlags.contains(.command) {
-                if isSelected { selection.remove(entry.name) } else { selection.insert(entry.name) }
-              } else {
-                selection = [entry.name]
-              }
-            }
+            )
             .contextMenu {
-              Button("重命名…") { renameTarget = entry; renameText = entry.name }.disabled(viewModel.transfer != nil)
-              Divider()
-              Button("复制到剪贴板") { Task { await viewModel.copyToClipboard([entry]) } }.disabled(viewModel.transfer != nil)
-              Button("下载到 Mac") { Task { await viewModel.download([entry]) } }.disabled(viewModel.transfer != nil)
-              Divider()
-              Button("删除", role: .destructive) {
-                pendingDeletion = [entry]
-                deletionPath = viewModel.currentPath
-                confirmDeletion = true
-              }.disabled(viewModel.transfer != nil)
+              rowContextMenu(for: entry)
             }
           }
         }
@@ -1055,28 +1153,288 @@ private struct TransferPanel: View {
   }
 }
 
-// MARK: per-row icon
+// MARK: modern file icon & row styling
 
-/// Uses NSWorkspace.icon to fetch the same icon Finder shows for a file type,
-/// rather than a flat SF Symbol. Folders fall back to the system folder icon.
-private struct FileIcon: View {
+private enum ModernFileStyle {
+  struct Appearance {
+    let symbol: String
+    let color: Color
+    let badge: String?
+  }
+
+  static func appearance(for entry: SyncEntry) -> Appearance {
+    if entry.isDirectory {
+      switch entry.name.lowercased() {
+      case "dcim":
+        return Appearance(symbol: "camera.fill", color: .pink, badge: "相机")
+      case "download", "downloads":
+        return Appearance(symbol: "arrow.down.circle.fill", color: .blue, badge: "下载")
+      case "pictures":
+        return Appearance(symbol: "photo.fill", color: .orange, badge: "图片")
+      case "movies", "video", "videos":
+        return Appearance(symbol: "film.fill", color: .purple, badge: "视频")
+      case "music", "audiobooks", "podcasts":
+        return Appearance(symbol: "music.note", color: .red, badge: "音频")
+      case "documents":
+        return Appearance(symbol: "doc.text.fill", color: .indigo, badge: "文档")
+      case "screenshots":
+        return Appearance(symbol: "camera.viewfinder", color: .cyan, badge: "截屏")
+      case "android":
+        return Appearance(symbol: "gearshape.2.fill", color: .secondary, badge: "系统")
+      case "alarms", "notifications", "ringtones":
+        return Appearance(symbol: "bell.fill", color: .yellow, badge: "提示音")
+      case "fonts":
+        return Appearance(symbol: "textformat", color: .teal, badge: "字体")
+      case "recordings", "soundrecorder":
+        return Appearance(symbol: "waveform", color: .mint, badge: "录音")
+      case "amap":
+        return Appearance(symbol: "map.fill", color: .blue, badge: "高德地图")
+      case "baidunetdisk":
+        return Appearance(symbol: "cloud.fill", color: .cyan, badge: "百度网盘")
+      case "tencent", "wechat", "weixin":
+        return Appearance(symbol: "message.fill", color: .green, badge: "微信")
+      default:
+        return Appearance(symbol: "folder.fill", color: Color(red: 0.28, green: 0.68, blue: 0.98), badge: nil)
+      }
+    }
+
+    if entry.isSymlink {
+      return Appearance(symbol: "link", color: .secondary, badge: "链接")
+    }
+
+    let ext = (entry.name as NSString).pathExtension.lowercased()
+    switch ext {
+    case "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "svg", "raw", "dng":
+      return Appearance(symbol: "photo.fill", color: .orange, badge: ext.uppercased())
+    case "mp4", "mov", "mkv", "avi", "webm", "m4v", "3gp":
+      return Appearance(symbol: "play.rectangle.fill", color: .purple, badge: ext.uppercased())
+    case "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus":
+      return Appearance(symbol: "waveform", color: .pink, badge: ext.uppercased())
+    case "pdf":
+      return Appearance(symbol: "doc.richtext.fill", color: .red, badge: "PDF")
+    case "apk", "xapk", "apks":
+      return Appearance(symbol: "shippingbox.fill", color: .green, badge: "APK")
+    case "zip", "rar", "7z", "tar", "gz", "bz2", "xz":
+      return Appearance(symbol: "archivebox.fill", color: .yellow, badge: ext.uppercased())
+    case "doc", "docx", "pages", "rtf":
+      return Appearance(symbol: "doc.text.fill", color: .blue, badge: ext.uppercased())
+    case "xls", "xlsx", "csv", "numbers":
+      return Appearance(symbol: "tablecells.fill", color: .green, badge: ext.uppercased())
+    case "ppt", "pptx", "key":
+      return Appearance(symbol: "rectangle.on.rectangle.fill", color: .orange, badge: ext.uppercased())
+    case "txt", "md", "markdown", "log":
+      return Appearance(symbol: "doc.plaintext.fill", color: .secondary, badge: ext.uppercased())
+    case "json", "xml", "yaml", "yml", "swift", "kt", "py", "js", "ts", "html", "css", "sh":
+      return Appearance(symbol: "chevron.left.forwardslash.chevron.right", color: .teal, badge: ext.uppercased())
+    default:
+      return Appearance(symbol: "doc.fill", color: .secondary, badge: ext.isEmpty ? nil : ext.uppercased())
+    }
+  }
+
+  static func badge(for entry: SyncEntry) -> String? {
+    appearance(for: entry).badge
+  }
+}
+
+private struct ModernFileIcon: View {
   let entry: SyncEntry
+  var size: CGFloat = 30
 
   var body: some View {
-    if entry.isDirectory {
-      Image(nsImage: NSWorkspace.shared.icon(for: .folder))
-        .resizable()
-        .frame(width: 28, height: 28)
-    } else if entry.isSymlink {
-      Image(nsImage: NSWorkspace.shared.icon(for: .symbolicLink))
-        .resizable()
-        .frame(width: 28, height: 28)
-    } else {
-      let ext = (entry.name as NSString).pathExtension
-      let type = UTType(filenameExtension: ext) ?? .data
-      Image(nsImage: NSWorkspace.shared.icon(for: type))
-        .resizable()
-        .frame(width: 28, height: 28)
+    let style = ModernFileStyle.appearance(for: entry)
+    let corner = max(7, size * 0.26)
+    ZStack {
+      RoundedRectangle(cornerRadius: corner, style: .continuous)
+        .fill(style.color.opacity(0.14))
+      RoundedRectangle(cornerRadius: corner, style: .continuous)
+        .strokeBorder(style.color.opacity(0.22), lineWidth: 0.75)
+      Image(systemName: style.symbol)
+        .font(.system(size: size * 0.46, weight: .semibold))
+        .foregroundStyle(style.color)
+    }
+    .frame(width: size, height: size)
+  }
+}
+
+private struct FileListRow: View {
+  let entry: SyncEntry
+  let isSelected: Bool
+  let formattedSize: String
+  let formattedDate: String
+  let transferBusy: Bool
+  let onSelect: (Bool) -> Void
+  let onOpen: () -> Void
+  let onCopy: () -> Void
+  let onDownload: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    let style = ModernFileStyle.appearance(for: entry)
+
+    HStack(spacing: 12) {
+      HStack(spacing: 11) {
+        ModernFileIcon(entry: entry, size: 30)
+
+        HStack(spacing: 7) {
+          Text(entry.name)
+            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+
+          if let badge = style.badge {
+            Text(badge)
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(style.color.opacity(0.95))
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(style.color.opacity(0.12), in: Capsule())
+              .fixedSize()
+          }
+        }
+        Spacer(minLength: 8)
+      }
+
+      Text(formattedSize)
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .frame(width: 82, alignment: .trailing)
+
+      Text(formattedDate)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(width: 102, alignment: .trailing)
+
+      HStack(spacing: 4) {
+        if isHovered && !transferBusy {
+          Button(action: onCopy) {
+            Image(systemName: "doc.on.doc")
+              .font(.system(size: 11, weight: .medium))
+              .frame(width: 24, height: 24)
+              .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .help("复制到剪贴板")
+
+          Button(action: onDownload) {
+            Image(systemName: "arrow.down.circle")
+              .font(.system(size: 12, weight: .medium))
+              .frame(width: 24, height: 24)
+              .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(Color.accentColor)
+          .help("下载到 Mac")
+        } else if entry.isDirectory {
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.quaternary)
+            .padding(.trailing, 4)
+        }
+      }
+      .frame(width: 58, alignment: .trailing)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(
+      RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .fill(
+          isSelected
+            ? Color.accentColor.opacity(0.16)
+            : isHovered
+              ? Color.primary.opacity(0.055)
+              : Color.clear
+        )
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .strokeBorder(
+          isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
+          lineWidth: 1
+        )
+    )
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.12)) {
+        isHovered = hovering
+      }
+    }
+    .onTapGesture(count: 2) {
+      onOpen()
+    }
+    .onTapGesture(count: 1) {
+      onSelect(NSEvent.modifierFlags.contains(.command))
+    }
+  }
+}
+
+private struct FileGridTile: View {
+  let entry: SyncEntry
+  let isSelected: Bool
+  let subtitle: String
+  let onSelect: (Bool) -> Void
+  let onOpen: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    VStack(spacing: 10) {
+      ModernFileIcon(entry: entry, size: 52)
+        .padding(.top, 4)
+
+      VStack(spacing: 3) {
+        Text(entry.name)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(.primary)
+          .lineLimit(2)
+          .multilineTextAlignment(.center)
+          .truncationMode(.middle)
+          .frame(minHeight: 30, alignment: .top)
+
+        Text(subtitle)
+          .font(.caption2.monospacedDigit())
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, minHeight: 124, alignment: .top)
+    .background(
+      RoundedRectangle(cornerRadius: 13, style: .continuous)
+        .fill(
+          isSelected
+            ? Color.accentColor.opacity(0.16)
+            : isHovered
+              ? Color(nsColor: .controlBackgroundColor)
+              : Color(nsColor: .controlBackgroundColor).opacity(0.55)
+        )
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 13, style: .continuous)
+        .strokeBorder(
+          isSelected
+            ? Color.accentColor.opacity(0.45)
+            : isHovered
+              ? Color.primary.opacity(0.14)
+              : Color.primary.opacity(0.06),
+          lineWidth: isSelected ? 1.25 : 0.75
+        )
+    )
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.12)) {
+        isHovered = hovering
+      }
+    }
+    .onTapGesture(count: 2) {
+      onOpen()
+    }
+    .onTapGesture(count: 1) {
+      onSelect(NSEvent.modifierFlags.contains(.command))
     }
   }
 }
@@ -1106,18 +1464,18 @@ private struct RenameSheet: View {
         Image(systemName: isDirectory ? "folder.fill" : "doc.fill")
           .foregroundStyle(.tint)
           .font(.title2)
-        Text(isDirectory ? "Rename Folder" : "Rename File")
+        Text(isDirectory ? "重命名文件夹" : "重命名文件")
           .font(.headline)
       }
-      TextField("New name", text: $name)
+      TextField("输入新名称", text: $name)
         .textFieldStyle(.roundedBorder)
         .focused($focused)
         .onSubmit { submit() }
       HStack {
         Spacer()
-        Button("Cancel") { onCancel() }
+        Button("取消") { onCancel() }
           .keyboardShortcut(.cancelAction)
-        Button("Rename") { submit() }
+        Button("重命名") { submit() }
           .keyboardShortcut(.defaultAction)
           .disabled(disabledByContent)
       }
@@ -1125,7 +1483,6 @@ private struct RenameSheet: View {
     .padding(20)
     .frame(width: 360)
     .task {
-      // Pre-select the basename, leave extension out — same as Finder rename.
       focused = true
       selectBasename()
     }

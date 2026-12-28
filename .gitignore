@@ -58,3 +58,5 @@ website/.astro/
 # Android Gradle
 .gradle/
 Android/app/build/
+
+.wrangler/

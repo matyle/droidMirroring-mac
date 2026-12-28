@@ -83,7 +83,21 @@ Native, low-latency mirroring and full keyboard & mouse control for Android, the
 
 **Wi-Fi (Android 11+)**
 1. Turn on **Wireless debugging** in Developer options. The phone and Mac must be on the same network.
-2. Click **Pair over Wi-Fi** in DroidMirroring and enter the pairing code shown on the phone.
+2. Click **Add Wireless Device** in DroidMirroring and enter the pairing code shown on the phone (or scan the Wireless Debugging QR code).
+
+## Zero-ADB Companion & Full Suite (KodaPad)
+
+**DroidMirroring** focuses strictly on fast, clean ADB / `scrcpy` screen mirroring, desktop mode, camera streaming, and file management — and will always remain free and open source.
+
+If you prefer **not to keep Developer Options / USB debugging enabled** (for example, when banking or corporate apps block it), or want to turn your Android flagship into a **wireless Mac peripheral workstation**, check out **[KodaPad](https://kodapad.app)**:
+
+- **Zero-ADB 1-Tap Wi-Fi Pairing**: Scan once over local Wi-Fi — no Developer Options required.
+- **Offline GPU Whisper Voice Typing & 48 kHz Virtual Mic**: Dictate straight into your active Mac cursor with local Apple Silicon GPU Whisper, or route your phone's studio mic into Zoom / calls with Voice Isolation DSP.
+- **120 Hz Wireless Trackpad & Foldable Workstation**: Low-latency UDP multi-touch trackpad that expands into a dual-pane deck on unfolded foldables.
+- **Biometric Mac Unlock**: Wake and unlock your Mac lock screen or `sudo` prompt with your phone's fingerprint sensor over Bluetooth HID.
+- **Clipboard, SMS OTP & Zero-ADB Photo Copy**: Instant text/image clipboard sync, automatic verification code copy, inline notification replies, and direct LAN photo album (`⌘C` full-resolution copy).
+
+👉 Get the **KodaPad Full Edition** (combining the complete Zero-ADB peripheral suite + 120fps mirroring) directly at **[kodapad.app](https://kodapad.app)**, or download the Companion edition from the App Store.
 
 ## FAQ
 

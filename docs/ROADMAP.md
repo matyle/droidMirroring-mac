@@ -1,149 +1,32 @@
-# Roadmap
+# DroidMirroring Roadmap & Product Scope
 
-| Milestone | Status | Goal |
-|---|---|---|
-| **M1 Scaffold** | ✅ done | Xcode workspace + SPM packages + fetch scripts + skeleton sources |
-| **M2 Mirror MVP** | ✅ done | scrcpy-server protocol + VideoToolbox decode + Metal render + input + audio + foldable handling + toolbar |
-| **M3 Files** | ✅ done (in-app) / 🅿 parked (Finder) | Native ADB sync protocol + Files browser UI + folder ops + APK install. FileProviderExtension code complete but disabled awaiting signing. |
-| **M4 Desktop Mode** | ✅ done | scrcpy virtual display + AOSP freeform toggle + landscape window with status footer. Per-app *Fusion* still planned. |
-| **M5 Polish + distribution** | ⏳ partial | Open-source repo (LICENSE / docs / templates) shipped. DMG / notarization / Sparkle / MAS variant still ahead. |
+## 定位与边界（Open-Source Baseline vs. KodaPad）
 
-## Detailed status
+**DroidMirroring** 的核心使命是做 macOS 上最干净、原生、低延迟的 **开源 Android 屏幕镜像与 ADB 工作台**（Apache-2.0）：
 
-### M1 — Scaffold (done)
+- **DroidMirroring（本仓库 · 永久免费开源基线）**：
+  - 聚焦需要 **USB 调试 / Android 11+ 无线调试** 的全部核心能力：H.265 / H.264 / AV1 VideoToolbox 硬解与 Metal 零拷贝渲染、Mac 原生中文输入法候选框打字、Force Touch 触控板多指导航手势、Samsung DeX / Android 14+ 桌面模式（含内置应用启动器）、手机前后摄像头取景窗口、按需加载相册与访达式 `/sdcard` 文件/APK 管理。
+  - **不包含** 独立常驻 Android 客户端与免调试外设服务，保持工程依赖极简、构建透明。
+- **KodaPad（独立商业完整版 / 应用商店伴侣版 · [kodapad.app](https://kodapad.app)）**：
+  - 面向不便开启开发者选项或需要将手机作为 **Mac 无线外设** 的用户，提供免调试扫码直连、本地 GPU Whisper 离线语音输入、48 kHz 虚拟麦克风、120 Hz 无线触控板（含折叠屏双栏工作站）、蓝牙 HID 指纹一键解锁 Mac 锁屏与 `sudo`、验证码自动提取与免调试局域网相册直拷。
 
-- [x] `project.yml` + `xcodegen generate` workflow
-- [x] Six SPM packages with public APIs sketched
-- [x] `scripts/bootstrap.sh`, `scripts/fetch-scrcpy-server.sh`, `scripts/fetch-adb.sh`
-- [x] App entry, MainView, MenuBarExtra, Settings, Helpers (stub), Extensions (stub)
-- [x] App Group + entitlements wired up
-- [x] LICENSE bundling for scrcpy / adb in `App/Resources/Licenses/`
-- [x] `scripts/clean.sh` (3 modes)
-- [x] `scripts/generate-icon.swift` + AppIcon v1
+---
 
-### M2 — Mirror MVP (done)
+## 里程碑状态
 
-Wire protocol:
-- [x] adb host service framing (`ADBConnection`)
-- [x] `host:version`, `host:devices-l`, `host:transport`, `host:track-devices-l`
-- [x] `shell:`, `reverse:forward`, `reverse:killforward`
-- [x] scrcpy launch sequence (`ScrcpyServerLauncher`)
-- [x] Video framing parse (`VideoStream`)
-- [x] Audio framing parse (`AudioStream`)
-- [x] Control message serialization (`ControlMessage`, `ControlSocketWriter`)
-- [x] Device message reader (`DeviceMessage`, `DeviceMessageReader`) — clipboard / ackClipboard / uhidOutput
+| 里程碑 | 状态 | 目标与进展 |
+| :--- | :--- | :--- |
+| **M1 工程底座** | ✅ 已完成 | XcodeGen + 6 大模块化 Swift Package (`SharedModels`, `ADBKit`, `ScrcpyClient`, `MirrorEngine`, `FusionEngine`, `DeviceDiscovery`) + 自动拉取校验 `adb` / `scrcpy-server` |
+| **M2 低延迟镜像核心** | ✅ 已完成 | `scrcpy 5.1` 协议栈 + `VideoToolbox` 硬解 + `CAMetalLayer` 单槽 `DisplayMailbox` 零积压渲染 + Mac 原生中文输入法 + 折叠屏自动切屏 + Force Touch 三指手势 + 30 项自定义快捷键 |
+| **M3 相册与文件管理** | ✅ 已完成（应用内）<br>🅿 暂缓（访达扩展） | 原生 ADB Sync 协议 + SQLite 目录缓存 + 现代化面包屑文件浏览器 + `⌘C` 原片/文件直接复制粘贴 + 拖放安装 `.apk` / `.xapk` + 按可见视口懒加载手机相册 |
+| **M4 桌面模式与相机** | ✅ 已完成 | Android 14+ 自由窗口 / Samsung DeX 虚拟显示器 + 窗口拖拽动态分辨率（Flex Resize）+ 内置桌面应用启动器（兼容 ColorOS / realme UI）+ 断开自动还原系统设置 + 手机前后主摄取景/变焦/闪光灯/录制窗口 |
+| **M5 开源生态与分发** | ⏳ 持续演进 | 开源文档、官网 (`droidmirroring.kinboard.top`)、一键脱敏诊断报告已上线；后续聚焦多语言本地化（`zh-Hans` / `en`）、多设备并行侧栏与稳定性打磨 |
 
-Decode + render:
-- [x] `NALU` Annex-B helpers + HEVC / AVC NAL type extraction
-- [x] `VTDecoder` for H.264 and H.265 with parameter-set ingest
-- [x] `MetalFrameRenderer` zero-copy NV12 → BGRA via IOSurface
-- [x] `MirrorSession` receive loop + state machine + audio loop
-- [x] `AudioRenderer` Opus/AAC/FLAC/raw → AVAudioEngine (non-interleaved Float32 stereo)
-- [x] `ScreenRecorder` + `Screenshotter`
+---
 
-UI / Toolbar v2:
-- [x] Device dashboard with Mirror / Desktop / Fusion / Files action buttons
-- [x] `MirrorWindow` NSWindowController + `MirrorEventView` NSEvent bridge
-- [x] `MirrorKeyMap` macOS → Android keycode mapping
-- [x] Pairing sheet for Wireless ADB (QR / 6-digit / manual IP)
-- [x] Toolbar: Back / Home / Recents / Screenshot / Record / Rotate / Screen Off / Wake / Pin / Clipboard Sync
-- [x] Bidirectional clipboard sync (`ClipboardBridge`) with hash dedup
-- [x] Settings panel: Video / Privacy (auto-screen-off) / Clipboard
+## 后续开源维护计划（Backlog）
 
-Foldable handling:
-- [x] `dumpsys window` parser (`DisplayInfo.parseWindowDump`)
-- [x] State-rank picker (`pickActiveDisplay`)
-- [x] 1s polling + session relaunch on (id, width, height, rotation) change
-- [x] `Cmd+R` manual refresh
-- [x] IME reset on stop (Samsung Android 16 workaround)
-
-CLI smoke:
-- [x] `sync-smoke` — sync sub-protocol against a real device
-- [x] `scrcpy-smoke` — full launch + first 5 frames
-
-### M3 — Files (in-app ✅ / Finder 🅿)
-
-Sync protocol:
-- [x] `SyncSession.list` / `stat` / `recv` / `send` / `quit`
-- [x] Little-endian framing
-- [x] Atomic temp-file write on RECV
-- [x] 64 KiB chunking on SEND, mtime in DONE
-- [x] FAIL error surface
-
-In-app Files UI:
-- [x] `FilesViewModel` with breadcrumb, list, shortcuts (Pictures / DCIM / Downloads / …)
-- [x] `FilesWindow` NSWindowController + sortable Table
-- [x] Download to `~/Downloads/DroidMirroring/<serial>/`
-- [x] Upload via drag-and-drop (files + folders)
-- [x] Folder-level batch download with per-file + per-batch progress and cancel
-- [x] Delete via `adb shell rm -rf`
-- [x] **New Folder** + **Rename** via toolbar / right-click
-- [x] **APK / XAPK install** on drop (`ADBInstaller`)
-- [x] **SQLite metadata cache** (`SyncCache`) — instant backtrack, invalidated on mutations
-
-FileProvider extension (parked on signing):
-- [x] `FileProviderExtension` (`item`, `enumerator`, `fetchContents`, `createItem`, `modifyItem`, `deleteItem`)
-- [x] `DirectoryEnumerator` with synthetic DeviceRoot entries
-- [x] `DroidMirroringItem` adapter (capabilities, version, contentType)
-- [x] `FinderDomainCoordinator` add/remove on device transitions
-- [x] `.DS_Store` / `._*` filtering on createItem
-- [ ] **Parked: signing.** Domain registration -2001/-2014 under ad-hoc.
-- [ ] ThumbnailExt for APK / XAPK quick-look
-- [ ] Change tracking (`enumerateChanges` currently no-ops)
-- [ ] Synthetic "Apps" root (currently filtered out)
-
-### M4 — Desktop / Fusion (Desktop ✅ / Fusion ⏳)
-
-Desktop Mode (shipped):
-- [x] `FreeformActivator` — toggle freeform settings with snapshot/restore
-- [x] `FusionLauncher.openDesktop` — 2560×1440 @ 160 dpi virtual display
-- [x] `AppCatalog.listInstalled` — fast `pm list packages -3` path
-- [x] `FusionAppWindowController` — NSWindow with status footer (device · resolution · display id)
-- [x] Virtual-display-id discovery via `dumpsys window` set diff
-- [x] AppDelegate lifecycle: graceful shutdown releases displays
-- [x] Boot-time `pkill scrcpy.Server` sweep
-
-Fusion (per-app windows — research phase):
-- [ ] Suppress OEM desktop launcher on the virtual display so the picked app
-  doesn't get fronted by Samsung One UI desktop / Pixel taskbar
-- [ ] `DesktopModeDetector.detect` real implementation (Samsung DeX path)
-- [ ] `FusionActivator.activateDeX` — Samsung-private intent route
-- [ ] `FusionWindowPlanner` per-app layout
-- [ ] Global menu bar list of active fusion windows
-
-### M5 — Polish + distribution (partial)
-
-Open source housekeeping (shipped):
-- [x] Apache-2.0 LICENSE
-- [x] CONTRIBUTING.md / CODE_OF_CONDUCT.md / SECURITY.md
-- [x] `.github/ISSUE_TEMPLATE/` + `PULL_REQUEST_TEMPLATE.md`
-- [x] README rewrite with feature matrix + badges
-- [x] docs/ refresh for everything shipped this cycle
-
-Distribution (planned):
-- [ ] Localization: zh-Hans + en first
-- [ ] About panel with bundled LICENSE files
-- [ ] `scripts/build-dmg.sh` with `create-dmg` + `notarytool`
-- [ ] Sparkle 2.x auto-update with EdDSA signatures
-- [ ] `project-mas.yml` for the MAS variant (USB layer rewritten in-process)
-- [ ] App Sandbox audit pass
-- [ ] Crash reporting hookup
-
-## Parked items
-
-- **Per-app Fusion windows** — the hard part is preventing the OEM desktop
-  launcher from claiming the virtual display before our `am start --display`
-  intent lands. Probably needs `VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` on
-  the scrcpy side, which means a scrcpy-server fork.
-- **FileProvider signing** — needs paid Apple Developer Team ID. Code is
-  done; uncomment one line in `App/droidMirroringApp.swift` once signing is set up.
-- **Folder rotation polish** — fold/unfold session relaunch flashes a brief
-  black frame. Cross-fade by keeping the last decoded buffer rendered until
-  the first new keyframe arrives.
-- **`ADBClient.push` / `pull`** — currently throw `DroidMirroringError.unimplemented`.
-  All real upload/download goes through `SyncSession` directly.
-- **Image thumbnails in Files** — would use `QLThumbnailGenerator` against
-  the SQLite cache. Estimated half a day.
-- **Drag-out from Files to macOS Desktop** — currently only drag-in works.
-- **Multi-device parallel UI** — architecture already supports it (one
-  controller per serial). UI just needs a sidebar refresh.
+- [ ] **双语完整国际化 (`Localizable.xcstrings`)**：统一梳理简体中文与英文界面文案，跟随系统语言自动切换。
+- [ ] **折叠屏开合无黑帧过渡**：在折叠屏内外屏切换重建解码会话期间保留上一关键帧画面做交叉淡入，消除短暂黑屏闪烁。
+- [ ] **从文件管理器直接拖出文件到 macOS 桌面 / 访达**：基于 `NSFilePromiseProvider` 实现按需流式拖出下载。
+- [ ] **多台测试机并行快捷切换**：适合安卓客户端开发者的多机同时在线快速切屏与批量装包体验。
